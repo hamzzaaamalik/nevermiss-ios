@@ -75,7 +75,8 @@ import { APP_BUILD } from "./lib/build";
 import { FpsMeter, tapForFpsMeter } from "./lib/ui/FpsMeter";
 import { BookStore } from "./lib/store/BookStore";
 import { CharacterLayer } from "./lib/characters/CharacterLayer";
-import { CHARACTERS, type CharacterId } from "./lib/characters/characterBus";
+import { type CharacterId } from "./lib/characters/characterBus";
+import { CharacterPicker } from "./lib/characters/CharacterPicker";
 import { setPersonPhoto } from "./lib/video/personPhotos";
 import { pointerBus, type PointerMsg } from "./lib/reading/pointerBus";
 import { ReadingPointerLayer, localPointer } from "./lib/reading/ReadingPointer";
@@ -213,7 +214,7 @@ const FEATURES = {
   requestBook: false,   // Request a Book (library search + request flow)
   recording: false,     // Rec button, consent overlay, REC badge
   childQuestions: false, // "Let Perry ask questions" on the conversation screen (Rick's Build 41 review: hidden for now)
-  characters: true,     // Build 44: animated characters in Silly Faces (Rick's Animated Characters brief)
+  characters: true,     // Build 44: animated characters in Silly Faces (Rick's Animated Characters brief); Build 45: all 28, in 3D
 } as const;
 type FamilyStoriesSubMode = "write" | "browse";
 
@@ -10433,35 +10434,8 @@ function SillyFacesView({
       {/* Bottom strip — gaps tightened from 8 → 6 and padding pulled in so
           the row stays comfortably within the viewport on small iPads. */}
       <div style={{ backgroundColor: "var(--lk-bg, #0b172e)", padding: "6px 12px 8px", borderTop: "1px solid var(--lk-line-080, rgba(255,255,255,0.08))", display: "flex", flexDirection: "column", gap: "6px", flexShrink: 0 }}>
-        {/* Build 44: be a character (it copies your face; the other iPad sees it). */}
-        {FEATURES.characters && (
-          <div role="radiogroup" aria-label="Be a character" data-testid="character-picker" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "center", flexWrap: "wrap" }}>
-            <span style={{ color: "var(--lk-glass-400, rgba(255,255,255,0.4))", fontFamily: "DM Sans, sans-serif", fontSize: "9px", fontWeight: 700, letterSpacing: "0.12em" }}>🎭 BE A CHARACTER</span>
-            {([{ id: null, label: "Me", emoji: "📷" }, ...CHARACTERS] as Array<{ id: CharacterId | null; label: string; emoji: string }>).map(ch => {
-              const on = myCharacter === ch.id;
-              return (
-                <button
-                  key={ch.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  data-testid={`character-${ch.id ?? "me"}`}
-                  onClick={() => setMyCharacter(ch.id)}
-                  style={{
-                    minHeight: 40, padding: "0 14px", borderRadius: 999, cursor: "pointer", touchAction: "manipulation",
-                    background: on ? "rgba(192,132,252,0.35)" : "var(--lk-fill-080, rgba(255,255,255,0.08))",
-                    border: `1.5px solid ${on ? "#c084fc" : "var(--lk-line-250, rgba(255,255,255,0.25))"}`,
-                    color: on ? "var(--lk-purple-t, #c084fc)" : "var(--lk-ink-850, rgba(247,240,227,0.85))",
-                    fontFamily: "DM Sans, sans-serif", fontSize: 14, fontWeight: 800,
-                    display: "inline-flex", alignItems: "center", gap: 6,
-                  }}
-                >
-                  <span aria-hidden style={{ fontSize: 18, lineHeight: 1 }}>{ch.emoji}</span>{ch.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* Build 44: be a character (it copies your face; the other iPad sees it). Build 45: all of them, in 3D. */}
+        {FEATURES.characters && <CharacterPicker value={myCharacter} onChange={setMyCharacter} />}
 
         {/* Filter label + Clear button row. Rick's Build 30 review #6:
             Nana's "Clear" needs to reset BOTH sides (she's in control).

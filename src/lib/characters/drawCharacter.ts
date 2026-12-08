@@ -1,4 +1,4 @@
-import type { CharacterId, FaceExpr } from "./characterBus";
+import type { LegacyCharacterId as CharacterId, FaceExpr } from "./characterBus";
 
 /**
  * NeverMiss's own characters, drawn in code (Build 44). Friendly and round,
