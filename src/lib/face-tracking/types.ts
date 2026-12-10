@@ -1,3 +1,5 @@
+import type { HeadBox } from "./headBox";
+
 /** head: one emoji riding above the forehead. mask: one emoji over the
  *  whole face. crown: a small arc of emoji just above the head that
  *  follows and tilts with it (Build 44; these were "floaters" fixed to
@@ -34,4 +36,6 @@ export interface FacePose {
   faceHeight: number;
   /** Roll angle in radians, from eye-line tilt. Right ear-down = positive. */
   roll: number;
+  /** The whole head (for a character drawn over it), in camera pixels. */
+  head?: HeadBox | null;
 }

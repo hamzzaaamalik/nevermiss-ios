@@ -1,44 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { FilterOverlay } from "../../App";
 import * as FaceTracker from "./FaceTracker";
+import { parseObjectPosition } from "./headBox";
 import { findSticker, mapLegacyFilterId } from "./stickerCatalog";
 import type { FacePose, Sticker } from "./types";
 
-// Throttle detection to ~20fps. MediaPipe at 30fps with the float16 model
-// pegs an iPad CPU; 20fps is plenty for stickers that visually integrate
-// because the human eye fuses motion above ~15fps and faces don't whip
-// around faster than the network video frame rate anyway.
-const DETECT_INTERVAL_MS_SINGLE = 50;
-// When BOTH tiles are tracking (Nana picked a sticker AND Perry picked a
-// sticker), the shared FaceLandmarker processes sequentially — two
-// detections per tick blows the main-thread budget on iPad and the whole
-// session stutters/drops/errors. Doubling the interval keeps per-tile
-// at ~10fps but holds the combined CPU at the same single-tile budget.
-// Rick: "both are doing then its breaks and slows even and sometimes
-// even stops."
-const DETECT_INTERVAL_MS_DOUBLE = 100;
-
-// Module-level counter of how many TrackedCanvas instances are currently
-// mounted. The tick loop reads this each tick
-// (live, not closure-captured) so adding/removing a tile changes the
-// detection cadence immediately.
-let activeTrackerCount = 0;
-
-// Parse a CSS object-position value ("center 30%", "50% 50%", "left top",
-// etc.) into normalized [0..1, 0..1] fractions. Used by the sticker math
-// to honor the video's CSS positioning instead of assuming center-50%.
-function parseObjectPosition(s: string): [number, number] {
-  const parts = s.trim().split(/\s+/);
-  const parseOne = (p: string | undefined): number => {
-    if (!p) return 0.5;
-    if (p === "center") return 0.5;
-    if (p === "left" || p === "top") return 0;
-    if (p === "right" || p === "bottom") return 1;
-    if (p.endsWith("%")) return parseFloat(p) / 100;
-    return 0.5;
-  };
-  return [parseOne(parts[0]), parseOne(parts[1])];
-}
+// Detection runs about 20 times a second, or 10 when another tile is
+// looking too (FaceTracker.detectIntervalMs): the tiles share one model.
 
 interface FaceTrackedOverlayProps {
   filterId: string;
@@ -134,7 +102,7 @@ function TrackedCanvas({
     const video = wrapper.parentElement?.querySelector("video") ?? null;
     if (!video) return;
 
-    activeTrackerCount += 1;
+    const release = FaceTracker.claimDetector();
 
     let cancelled = false;
     let rvfcHandle: number | null = null;
@@ -292,8 +260,7 @@ function TrackedCanvas({
       ctx.restore();
     };
 
-    const currentInterval = () =>
-      activeTrackerCount >= 2 ? DETECT_INTERVAL_MS_DOUBLE : DETECT_INTERVAL_MS_SINGLE;
+    const currentInterval = FaceTracker.detectIntervalMs;
 
     const tick = (ts: number) => {
       if (cancelled) return;
@@ -333,7 +300,7 @@ function TrackedCanvas({
     return () => {
       cancelled = true;
       window.clearTimeout(slow);
-      activeTrackerCount = Math.max(0, activeTrackerCount - 1);
+      release();
       ro.disconnect();
       window.removeEventListener("resize", resize);
       if (rvfcHandle !== null) {

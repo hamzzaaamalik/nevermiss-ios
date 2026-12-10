@@ -44,7 +44,6 @@ function ovalNose(color: number, y: number, size: [number, number, number]) {
 /**
  * Pointy ears: the rig tucks the inner (pink/white) part just behind the
  * outer's front near the base, so only its tip shows. Bring it forward.
- * (Finds the ears by their shape in the rig's tree: pivot > base > swing > [outer, inner].)
  */
 function showInnerEars(size: number) {
   return (rig: Rig) => {
@@ -55,15 +54,9 @@ function showInnerEars(size: number) {
   };
 }
 
-/** The rig's ear swing groups (pivot > base > swing), found by their shape in its tree. */
+/** The rig's ear swing groups (each holds the outer ear, then the inner). */
 function earSwings(rig: Rig): THREE.Object3D[] {
-  const out: THREE.Object3D[] = [];
-  for (const pivot of rig.head.children) {
-    if (pivot.type !== "Group" || pivot.children.length !== 1) continue;
-    const swing = pivot.children[0]?.children[0];
-    if (swing && swing.children[0]?.type === "Mesh") out.push(swing);
-  }
-  return out;
+  return rig.earSwings();
 }
 
 /** Soft white fluff spilling out of the inner ear (koala); it swings with the ear. */

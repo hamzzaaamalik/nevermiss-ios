@@ -2,7 +2,7 @@
  * One reading of a face for the animated characters (Build 45).
  *
  * The 52 face movements Apple's ARKit names. MediaPipe gives the same set
- * except tongueOut, which stays 0 until a native tracker fills it in.
+ * except tongueOut, which tongueReader.ts works out from the picture.
  * "Left" and "Right" are the person's OWN left and right (their left eye
  * is the one on the right of an unmirrored camera picture).
  */

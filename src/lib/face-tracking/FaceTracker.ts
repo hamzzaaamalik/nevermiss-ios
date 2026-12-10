@@ -1,5 +1,25 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
+import { headBoxFromLandmarks } from "./headBox";
 import type { FacePose } from "./types";
+
+// Each tile that looks for a face with this tracker (stickers, and a
+// character over the other person's face) takes a turn on one shared
+// model. With more than one at a time each looks half as often, so the
+// iPad does the same work in all (Rick: "both are doing then its breaks
+// and slows even and sometimes even stops").
+const INTERVAL_ONE_MS = 50;
+const INTERVAL_MANY_MS = 100;
+let users = 0;
+/** Count this caller among the tiles looking for faces; call the result when done. */
+export function claimDetector(): () => void {
+  users += 1;
+  let done = false;
+  return () => { if (!done) { done = true; users = Math.max(0, users - 1); } };
+}
+/** How often each tile should look, given how many are looking. */
+export function detectIntervalMs(): number {
+  return users >= 2 ? INTERVAL_MANY_MS : INTERVAL_ONE_MS;
+}
 
 // MediaPipe FaceLandmarker landmark indices we depend on (478-point model):
 //   10  → top of forehead
@@ -137,7 +157,7 @@ class FaceTracker {
 
     if (faceWidth < 8 || faceHeight < 8) return null;
 
-    return { forehead, nose, faceWidth, faceHeight, roll };
+    return { forehead, nose, faceWidth, faceHeight, roll, head: headBoxFromLandmarks(lm, w, h) };
   }
 
   dispose(): void {

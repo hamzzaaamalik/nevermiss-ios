@@ -74,7 +74,7 @@ import { useFilterDefs, libraryGroups, bookInChoice, bookMatchesChoices, choices
 import { APP_BUILD } from "./lib/build";
 import { FpsMeter, tapForFpsMeter } from "./lib/ui/FpsMeter";
 import { BookStore } from "./lib/store/BookStore";
-import { CharacterLayer } from "./lib/characters/CharacterLayer";
+import { CharacterLayer, useRemoteCharacter } from "./lib/characters/CharacterLayer";
 import { type CharacterId } from "./lib/characters/characterBus";
 import { CharacterPicker } from "./lib/characters/CharacterPicker";
 import { setPersonPhoto } from "./lib/video/personPhotos";
@@ -121,6 +121,7 @@ import {
   EndCallConfirm,
   HelpFeedbackPanel,
   MenuDrawer,
+  PageSlider,
   ReadingSetupPanel,
   useIdleAutoClose,
   type MenuEntry,
@@ -10156,6 +10157,25 @@ function SillyFacesView({
   const nanaLabel = nanaName || getRoleLabel("nana");
   // Build 44: each person can become a character that copies their face.
   const [myCharacter, setMyCharacter] = useState<CharacterId | null>(null);
+  const theirCharacter = useRemoteCharacter();
+  // Rick's Dec 10 review: each person wears ONE thing at a time, their own
+  // face, a character, or a filter. Picking one takes the other off, and
+  // the other iPad hears about it (the filter goes through the server, the
+  // character through the call).
+  const pickCharacter = (id: CharacterId | null) => {
+    setMyCharacter(id);
+    if (id && myFilter !== "none") onSetMyFilter("none");
+  };
+  const pickFilter = (f: string) => {
+    onSetMyFilter(f);
+    if (f !== "none") setMyCharacter(null);
+  };
+  // Rick's Dec 10 review: a filter goes on the face of the person who
+  // picked it, like the characters (it used to land on the other face).
+  const nanaFilter = isNana ? myFilter : theirFilter;
+  const childFilter = isNana ? theirFilter : myFilter;
+  const nanaCharacter = isNana ? myCharacter : theirCharacter;
+  const childCharacter = isNana ? theirCharacter : myCharacter;
 
   const challengeActive = sillyChallenge !== "idle";
   // The rule is "first to laugh LOSES". `laughWinner` stores who
@@ -10201,9 +10221,9 @@ function SillyFacesView({
           <style>{`@keyframes nm-word-spin { to { transform: rotate(360deg); } }`}</style>
         </div>
       )}
-      {/* Two equal full-bleed tiles per Rick's Feature 4 — the filter I
-          pick lands on the OTHER person's tile face, so both sides see
-          what the other looks like with the swap applied. Wrapper holds
+      {/* Two equal full-bleed tiles per Rick's Feature 4. Since Rick's
+          Dec 10 review the filter I pick lands on MY face (it used to go
+          on the other person's), like the characters. Wrapper holds
           the two FaceVideo tiles plus all challenge / reaction overlays
           as absolute siblings so they paint across both halves. */}
       {/* Tile row caps each tile at ~540px max-height and centers them in
@@ -10245,8 +10265,8 @@ function SillyFacesView({
           compact={false}
           isRecording={isRecording}
           overlay={<>
-            {!(isNana && myCharacter) && <FaceTrackedOverlay
-              filterId={isNana ? theirFilter : myFilter}
+            {!nanaCharacter && <FaceTrackedOverlay
+              filterId={nanaFilter}
               mirrored={isNana}
               paused={sillyChallenge === "counting" || sillyChallenge === "flash" || sillyChallenge === "holding"}
             />}
@@ -10270,8 +10290,8 @@ function SillyFacesView({
           compact={false}
           isRecording={isRecording}
           overlay={<>
-            {!(!isNana && myCharacter) && <FaceTrackedOverlay
-              filterId={isNana ? myFilter : theirFilter}
+            {!childCharacter && <FaceTrackedOverlay
+              filterId={childFilter}
               mirrored={!isNana}
               paused={sillyChallenge === "counting" || sillyChallenge === "flash" || sillyChallenge === "holding"}
             />}
@@ -10435,7 +10455,7 @@ function SillyFacesView({
           the row stays comfortably within the viewport on small iPads. */}
       <div style={{ backgroundColor: "var(--lk-bg, #0b172e)", padding: "6px 12px 8px", borderTop: "1px solid var(--lk-line-080, rgba(255,255,255,0.08))", display: "flex", flexDirection: "column", gap: "6px", flexShrink: 0 }}>
         {/* Build 44: be a character (it copies your face; the other iPad sees it). Build 45: all of them, in 3D. */}
-        {FEATURES.characters && <CharacterPicker value={myCharacter} onChange={setMyCharacter} />}
+        {FEATURES.characters && <CharacterPicker value={myCharacter} onChange={pickCharacter} />}
 
         {/* Filter label + Clear button row. Rick's Build 30 review #6:
             Nana's "Clear" needs to reset BOTH sides (she's in control).
@@ -10507,13 +10527,13 @@ function SillyFacesView({
                 data-testid={`silly-filter-${f.id}`}
                 aria-label={isNone ? "No mask" : f.label}
                 aria-pressed={sel}
-                onClick={() => onSetMyFilter(f.id)}
+                onClick={() => pickFilter(f.id)}
                 onTouchStart={(e) => {
                   // Rick's Build 30 #10: instant response — no 300ms wait
                   // for the synthesized click. preventDefault stops the
                   // late-firing click from re-toggling.
                   e.preventDefault();
-                  onSetMyFilter(f.id);
+                  pickFilter(f.id);
                 }}
                 style={{
                   flexShrink: 0, width: 58, padding: 0, background: "none", border: "none",
@@ -12350,12 +12370,21 @@ function DeviceFrame({
               pageNum={pageNum}
               pageTotal={pageTotal}
               onJump={onJumpToPage}
-              onJumpToPageNumber={onJumpToPageNumber}
               close={close}
             />
           ),
         },
       });
+      // Rick's Dec 10 note: the slider sits right here in the main Menu,
+      // one swipe away, not behind Chapters & Pages.
+      if (onJumpToPageNumber && pageTotal > 2) {
+        es.push({
+          key: "page-slider",
+          inline: (close) => (
+            <PageSlider pageNum={pageNum} pageTotal={pageTotal} onGo={(n) => { onJumpToPageNumber(n); close(); }} />
+          ),
+        });
+      }
     }
 
     // TOGETHER

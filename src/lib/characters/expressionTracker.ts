@@ -1,5 +1,7 @@
 import { FaceLandmarker, FilesetResolver, type FaceLandmarkerResult } from "@mediapipe/tasks-vision";
+import { headBoxFromLandmarks, type HeadBox } from "../face-tracking/headBox";
 import { emptyFrame, N_SHAPES, S, SHAPES, type FaceFrame, type ShapeName } from "./faceShapes";
+import { TongueReader } from "./tongueReader";
 
 /**
  * Reads this iPad's own face for the animated characters: MediaPipe's face
@@ -105,16 +107,28 @@ export class FaceReader {
   private restZ = NaN;
   private lastTs = 0;
   private lastRead = 0;
+  /** Where the head was in the last reading (camera pixels), for drawing
+   *  the character over it on the live video. */
+  head: HeadBox | null = null;
+  private tongue = new TongueReader();
 
   /** One reading of the face in `video`, or null when no face is in view. */
   read(lm: FaceLandmarker, video: HTMLVideoElement): FaceFrame | null {
+    this.head = null;
     if (video.readyState < 2 || !video.videoWidth) return null;
     let ts = performance.now();
     if (ts <= this.lastTs) ts = this.lastTs + 1;
     this.lastTs = ts;
     let r: FaceLandmarkerResult;
     try { r = lm.detectForVideo(video, ts); } catch { return null; }
-    return this.fromResult(r, ts);
+    const f = this.fromResult(r, ts);
+    if (f) {
+      const lmk = r.faceLandmarks?.[0];
+      this.head = headBoxFromLandmarks(lmk, video.videoWidth, video.videoHeight);
+      // MediaPipe has no tongue reading: look for one in the picture.
+      f.w[S.tongueOut] = this.tongue.read(video, video.videoWidth, video.videoHeight, lmk, ts, f.w[S.jawOpen], Math.max(Math.abs(f.yaw), Math.abs(f.pitch)));
+    }
+    return f;
   }
 
   /** Turns MediaPipe's answer into a FaceFrame (public so tests can feed photos). */

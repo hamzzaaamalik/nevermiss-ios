@@ -2,6 +2,8 @@
  * Development page (characters-loop.html): this iPad's camera, read and
  * drawn as a character like a mirror, and "the other iPad" drawing the
  * same face from the messages, sent through a pretend call (a loopback).
+ * The other iPad's tile shows the same camera unmirrored, standing in for
+ * the call video, so the character can be placed over the face there too.
  * Tests check the messages and take pictures. Not part of the app.
  */
 import { useEffect, useState } from "react";
@@ -36,7 +38,7 @@ function App() {
     <div>
       <div className="row">
         <div className="tile mirror" data-testid="me-tile"><span className="cap">Me (mirror)</span><Camera mirror /><CharacterLayer mode="local" character={pick} /></div>
-        <div className="tile" data-testid="them-tile"><span className="cap">Other iPad</span><CharacterLayer mode="remote" /></div>
+        <div className="tile" data-testid="them-tile"><span className="cap">Other iPad</span><Camera mirror={false} /><CharacterLayer mode="remote" /></div>
       </div>
       <div style={{ padding: "0 12px", width: 860 }}><CharacterPicker value={pick} onChange={setP} /></div>
     </div>

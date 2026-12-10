@@ -30,7 +30,12 @@ export interface MenuItem {
   divider?: never;
 }
 export interface MenuDivider { divider: true; key: string; label?: string }
-export type MenuEntry = MenuItem | MenuDivider;
+/** A control drawn right in the list instead of a row, e.g. the page
+ *  slider under Chapters & Pages (Rick's Dec 10 ask). `close` shuts the
+ *  drawer. */
+export interface MenuInline { key: string; inline: (close: () => void) => ReactNode }
+export type MenuEntry = MenuItem | MenuDivider | MenuInline;
+const isInline = (en: MenuEntry): en is MenuInline => "inline" in en;
 
 /**
  * Close an open menu after `ms` without a touch inside it. Used on the
@@ -120,7 +125,7 @@ export function MenuDrawer({
   // tapped (Rick's Build 36 #4) and live values like the page stay fresh.
   const [panelKey, setPanelKey] = useState<string | null>(null);
   const panel: MenuPanel | null = panelKey
-    ? entries.find((en): en is MenuItem => !("divider" in en) && en.key === panelKey)?.panel ?? null
+    ? entries.find((en): en is MenuItem => !isInline(en) && !("divider" in en) && en.key === panelKey)?.panel ?? null
     : null;
   const setPanel = (p: { key: string } | null) => setPanelKey(p ? p.key : null);
   const compact = useShortScreen();
@@ -200,6 +205,7 @@ export function MenuDrawer({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: compact ? 2 : 4 }}>
               {entries.map((entry) => {
+                if (isInline(entry)) return <div key={entry.key}>{entry.inline(onClose)}</div>;
                 if ("divider" in entry) {
                   return (
                     <div key={entry.key} style={{ margin: compact ? "7px 6px 2px" : "12px 6px 4px", lineHeight: compact ? 1.3 : undefined }}>
@@ -632,15 +638,13 @@ export function HelpFeedbackPanel({ onSendFeedback, close }: { onSendFeedback?: 
 }
 
 export function ChaptersPanel({
-  chapters, currentIndex, pageNum, pageTotal, onJump, onJumpToPageNumber, close,
+  chapters, currentIndex, pageNum, pageTotal, onJump, close,
 }: {
   chapters: Array<{ title: string; page: number }>;
   currentIndex: number;
   pageNum: number;
   pageTotal: number;
   onJump: (page: number) => void;
-  /** Go to page n as the reader counts them (the slider). */
-  onJumpToPageNumber?: (n: number) => void;
   close: () => void;
 }) {
   return (
@@ -668,19 +672,18 @@ export function ChaptersPanel({
           onClick={() => { onJump(1); close(); }}
         />
       )}
-      {onJumpToPageNumber && pageTotal > 2 && (
-        <PageSlider pageNum={pageNum} pageTotal={pageTotal} onGo={(n) => { onJumpToPageNumber(n); close(); }} />
-      )}
     </>
   );
 }
 
-/** A plain page slider for long books (Rick's Build 39 G3), pinned to the
- *  bottom of Chapters & Pages. The page number follows the thumb; the
- *  book moves when the finger lifts. */
-function PageSlider({ pageNum, pageTotal, onGo }: { pageNum: number; pageTotal: number; onGo: (n: number) => void }) {
+/** A plain page slider for long books (Rick's Build 39 G3). Since Rick's
+ *  Dec 10 note it sits in the main Menu right under Chapters & Pages,
+ *  not inside that panel. The page number follows the thumb; the book
+ *  moves when the finger lifts. */
+export function PageSlider({ pageNum, pageTotal, onGo }: { pageNum: number; pageTotal: number; onGo: (n: number) => void }) {
   const [value, setValue] = useState(pageNum);
   const dragging = useRef(false);
+  const compact = useShortScreen();
   useEffect(() => { if (!dragging.current) setValue(pageNum); }, [pageNum]);
   const commit = () => {
     if (!dragging.current) return;
@@ -690,10 +693,11 @@ function PageSlider({ pageNum, pageTotal, onGo }: { pageNum: number; pageTotal: 
   const pct = pageTotal > 1 ? ((value - 1) / (pageTotal - 1)) * 100 : 0;
   return (
     <div data-testid="page-slider" style={{
-      position: "sticky", bottom: -12, zIndex: 1,
-      margin: "4px -12px -12px", padding: "14px 18px 18px",
-      background: "linear-gradient(180deg, var(--lk-n-0f1b32-940, rgba(15,27,50,0.94)) 0%, var(--lk-n-0f1b32, #0f1b32) 30%)",
-      borderTop: "1px solid var(--lk-line-100, rgba(255,255,255,0.10))",
+      margin: compact ? "0 0 2px" : "0 0 4px",
+      padding: compact ? "7px 16px 2px" : "10px 16px 4px",
+      borderRadius: 14,
+      background: "var(--lk-fill-060, rgba(255,255,255,0.06))",
+      border: "1px solid var(--lk-line-100, rgba(255,255,255,0.10))",
     }}>
       <style>{`
         .nm-page-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; background: transparent; margin: 0; touch-action: none; }

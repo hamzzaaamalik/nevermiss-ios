@@ -39,6 +39,11 @@ export class Stage {
   private blinkUntil = 0;
   /** How much of the scene to fit in view (about the head plus ears). */
   fit = 1.6;
+  /** Drawn over the live video (Rick's Dec 10 ask): the head is moved to
+   *  the face from outside, so it turns about its own middle and does not
+   *  drift with the head's position here. */
+  placed = false;
+  private headAt = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: "low-power", preserveDrawingBuffer: false });
@@ -145,6 +150,7 @@ export class Stage {
     const kp = 1 - Math.exp(-POSE_RATE * dt);
     c.yaw += (goal.yaw - c.yaw) * kp; c.pitch += (goal.pitch - c.pitch) * kp; c.roll += (goal.roll - c.roll) * kp;
     c.x += (goal.x - c.x) * kp; c.y += (goal.y - c.y) * kp; c.z += (goal.z - c.z) * kp;
+    if (this.placed) c.x = c.y = c.z = 0;
     c.seen = 1;
     exprFromFrame(c, this.expr);
     // How fast the head is turning, for ears and manes.
@@ -155,7 +161,31 @@ export class Stage {
     }
     this.lastRot.set(-c.pitch, c.yaw, -c.roll);
     this.rig.update({ t: this.t, dt, e: this.expr, spin: this.spin });
+    if (this.placed) {
+      // Keep the head's middle still: the face tracking already moves it.
+      this.rig.root.updateMatrixWorld(true);
+      this.rig.head.getWorldPosition(this.headAt);
+      this.rig.root.position.x -= this.headAt.x;
+      this.rig.root.position.y -= this.headAt.y;
+    }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Where the head's skin sits on the canvas when it faces straight on:
+   *  its middle, half its width and half its height, as shares of the
+   *  canvas (0..1 across and down). Null with no character. */
+  headAnchor(): { x: number; y: number; rx: number; ry: number } | null {
+    if (!this.rig) return null;
+    const s = this.rig.headSurf;
+    this.camera.updateMatrixWorld();
+    const at = (x: number, y: number, z: number) => {
+      const v = new THREE.Vector3(x, y, z).project(this.camera);
+      return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
+    };
+    const mid = at(s.c.x, s.c.y, s.c.z);
+    const side = at(s.c.x + s.r.x, s.c.y, s.c.z);
+    const top = at(s.c.x, s.c.y + s.r.y, s.c.z);
+    return { x: mid.x, y: mid.y, rx: Math.abs(side.x - mid.x), ry: Math.abs(mid.y - top.y) };
   }
 
   dispose(): void {

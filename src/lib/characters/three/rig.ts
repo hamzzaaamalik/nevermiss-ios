@@ -786,6 +786,7 @@ export class Rig {
       this.tongue = t;
       this.showWhenOpen.push(t);
       this.tongueRest.copy(t.position);
+      this.buildTongueOut(m);
     }
     const teethMat = this.mat("plastic", m.teethColor ?? 0xfbf7ef, null, { ...clip, roughness: 0.25 });
     const glowTeeth = m.teeth === "grille";
@@ -846,6 +847,60 @@ export class Rig {
         this.anchor(tooth, a.p.clone().setY(m.y + hw * 0.05));
       }
     }
+  }
+
+  /**
+   * A tongue stuck out (Rick's Dec 10 ask): it slides out between the lips,
+   * over the lower lip and down, and rides with the jaw. Unlike the tongue
+   * inside the mouth it is not cut to the opening; its root sits inside the
+   * head, so the skin hides it and it seems to come out of the mouth.
+   */
+  private buildTongueOut(m: MouthSpec): void {
+    const hw = m.width;
+    const halfW = hw * 0.6, thick = hw * 0.15, out = hw * 1.3, inside = hw * 0.9;
+    const r = 1;
+    const g = this.track(new THREE.CapsuleGeometry(r, 2, 8, 24));
+    g.rotateX(Math.PI / 2); // along +z, tip forward
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    const len = (out + inside) / 2;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      // Long and flat, with a soft groove down the middle of the top.
+      const X = x * halfW, Z = (z / (1 + r)) * len + (out - inside) / 2;
+      let Y = y * thick;
+      if (y > 0) Y -= thick * 0.45 * y * Math.exp(-(x * x) / 0.08);
+      pos.setXYZ(i, X, Y, Z);
+    }
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, this.mat("skin", m.tongue ?? 0xe0607a, null, { clearcoat: 0.6, roughness: 0.35 }));
+    // Where it leaves the mouth: on the lower lip, so it rides with the jaw.
+    const at = frontPoint(this.mouthSurf, m.x ?? 0, m.y - hw * 0.1);
+    const n = frontNormal(this.mouthSurf, m.x ?? 0, m.y - hw * 0.1);
+    const jaw = new THREE.Group();
+    jaw.position.copy(at);
+    const tilt = new THREE.Group();
+    const slide = new THREE.Group();
+    slide.add(mesh);
+    tilt.add(slide);
+    jaw.add(tilt);
+    this.head.add(jaw);
+    this.anchor(jaw, at);
+    const down = new THREE.Vector3(0, -1, 0);
+    const dir = new THREE.Vector3();
+    jaw.visible = false;
+    this.onTick(({ e, t }) => {
+      const p = smoothstep(0.08, 0.85, e.tongue);
+      jaw.visible = p > 0.01;
+      if (!jaw.visible) return;
+      // Out along the face, drooping more the further it comes.
+      dir.copy(n).multiplyScalar(Math.cos(0.45 + 0.35 * p)).addScaledVector(down, Math.sin(0.45 + 0.35 * p)).normalize();
+      tilt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      jaw.rotation.x = this.jawAngle;
+      slide.position.z = -out * (1 - p) - hw * 0.05;
+      // A little wag from side to side.
+      slide.rotation.y = Math.sin(t * 3.1) * 0.12 * p;
+      mesh.scale.set(1 + 0.08 * p, 1, 1);
+    });
   }
 
   private updateMouth(e: Expr): void {
@@ -997,6 +1052,10 @@ export class Rig {
       const stiff = es.stiff ?? (es.kind === "floppy" ? 0.35 : es.kind === "long" ? 0.55 : 1);
       this.ears.push({ side, pivot: swing, rx: new Spring(160 * stiff, 0.22), rz: new Spring(160 * stiff, 0.22), floppy });
     }
+  }
+  /** Each ear's swinging group (outer ear first, then the inner), for species extras. */
+  earSwings(): THREE.Object3D[] {
+    return this.ears.map(ear => ear.pivot);
   }
   private updateEars(k: Tick): void {
     const e = k.e;
