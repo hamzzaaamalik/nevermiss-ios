@@ -134,6 +134,8 @@ import { STICKERS } from "./lib/face-tracking/stickerCatalog";
 import { FaceTrackedOverlay } from "./lib/face-tracking/FaceTrackedOverlay";
 import * as FaceTracker from "./lib/face-tracking/FaceTracker";
 import { loadCatalog, saveCatalog } from "./lib/catalogCache";
+import { EMAIL_TAKEN, GrandparentSignIn } from "./lib/auth/GrandparentSignIn";
+import { forgetSignIn, rememberSignIn } from "./lib/auth/rememberedSignIn";
 
 const NAVY      = "var(--lk-navy, #1B2B4B)";
 const AMBER     = "var(--lk-accent, #C9922A)";
@@ -5479,17 +5481,7 @@ function OnboardingView({
   /** Mid-visit handover: the call is still on, so Nana shows here. */
   handoverCall?: boolean;
 }) {
-  const [authMode, setAuthMode] = useState<"register" | "login">("register");
   const [dashSelectedBook, setDashSelectedBook] = useState<{ bookId: string; startPage: number; startOff?: number } | null>(null);
-  const [displayName, setDisplayName] = useState(nanaDisplayName);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  // Rick's Aug 14 feedback #3: show/hide password eye. Local to
-  // OnboardingView since it's the only view with adult-length
-  // passwords; the 4-digit Perry PIN keeps its plain password mask.
-  const [showPassword, setShowPassword] = useState(false);
   const [codeEntry, setCodeEntry] = useState("");
   const [childName, setChildName] = useState("");
   const [pinEntry, setPinEntry] = useState("");
@@ -5583,271 +5575,17 @@ function OnboardingView({
   };
 
   if (isNana) {
-    if (step === 0) {
-      const canSubmitRegister = displayName.trim() && firstName.trim() && lastName.trim() && email.trim() && password.length >= 8;
-      const canSubmitLogin = email.trim() && password.length >= 1;
-      const polishedInput: React.CSSProperties = {
-        backgroundColor: "var(--lk-fill-060, rgba(255,255,255,0.06))",
-        border: "1px solid var(--lk-accent-320, rgba(201,146,42,0.32))",
-        borderRadius: 12,
-        padding: "9px 12px",
-        color: CREAM,
-        fontFamily: "DM Sans, sans-serif",
-        fontSize: 13,
-        outline: "none",
-        width: "100%",
-        boxSizing: "border-box",
-        transition: "border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease",
-      };
-      const eyeToggleStyle: React.CSSProperties = {
-        position: "absolute",
-        right: 8, top: "50%", transform: "translateY(-50%)",
-        width: 30, height: 30, borderRadius: 999,
-        background: "transparent",
-        border: "none",
-        cursor: "pointer",
-        fontSize: 16,
-        display: "inline-flex", alignItems: "center", justifyContent: "center",
-        padding: 0,
-        color: AMBER_T,
-      };
-      return (
-        <div className="nm-kb-pad" data-kb-scope data-testid="nana-signin" style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          backgroundColor: "var(--lk-bg, #0b172e)",
-          backgroundImage: "radial-gradient(700px 380px at 80% -20%, var(--lk-accent-200, rgba(201,146,42,0.20)), transparent 70%), radial-gradient(560px 360px at -10% 110%, rgba(167,139,250,0.16), transparent 70%)",
-          // Tightened from 18×20×20 → 10×16×12 so the form fits the
-          // iPad viewport without overflow on most device sizes. Rick:
-          // "here why scroll? all screens should be properly fit."
-          padding: "10px 16px 12px",
-          overflow: "auto",
-          position: "relative",
-        }}>
-          <style>{`
-            @keyframes onb-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-            @keyframes onb-mascot { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-6px) rotate(2deg); } }
-            .onb-input:focus { border-color: ${AMBER} !important; background-color: var(--lk-fill-100, rgba(255,255,255,0.10)) !important; box-shadow: 0 0 0 3px var(--lk-accent-180, rgba(201,146,42,0.18)) !important; }
-            .onb-cta { background: linear-gradient(135deg, var(--lk-accent-hi, #f7c95d) 0%, var(--lk-accent, #C9922A) 55%, var(--lk-accent-2, #d97706) 100%) !important; box-shadow: 0 10px 28px var(--lk-accent-450, rgba(201,146,42,0.45)) !important; }
-            .onb-cta:not(:disabled):hover { transform: translateY(-1px); }
-          `}</style>
-
-          {/* Always-visible escape hatch. Rick: tapped Book Requests on
-              the splash → flipped to Nana login → couldn't get back.
-              The header `⇄ switch` pill is too easy to miss. */}
-          {onSwitchUser && (
-            <button
-              onClick={onSwitchUser}
-              style={{
-                alignSelf: "flex-start",
-                display: "inline-flex", alignItems: "center", gap: 6,
-                marginBottom: 6,
-                padding: "6px 12px",
-                background: "var(--lk-fill-060, rgba(255,255,255,0.06))",
-                border: "1px solid var(--lk-accent-hi-450, rgba(247,201,93,0.45))",
-                borderRadius: 999,
-                color: AMBER_T,
-                fontFamily: "DM Sans, sans-serif",
-                fontSize: 11, fontWeight: 700,
-                letterSpacing: "0.02em",
-                cursor: "pointer",
-                touchAction: "manipulation",
-              }}
-            >
-              <span aria-hidden>←</span>
-              <span>Back to home</span>
-            </button>
-          )}
-
-          {/* Hero illustration + welcome */}
-          <div style={{ textAlign: "center", marginBottom: 8, animation: "onb-rise 0.5s both" }}>
-            <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", animation: "onb-mascot 2.8s ease-in-out infinite", filter: "drop-shadow(0 8px 20px rgba(201,146,42,0.35))" }}>
-              <IllustReadStar color={AMBER_T} size={48} />
-            </div>
-            <div style={{ color: CREAM, fontFamily: "Playfair Display, serif", fontSize: 18, fontWeight: 700, marginTop: 2 }}>
-              Welcome to <span style={{ color: AMBER_T }}>NeverMiss</span>
-            </div>
-            <div style={{ color: "var(--lk-ink-550, rgba(247,240,227,0.55))", fontFamily: "Merriweather, serif", fontSize: 10, fontStyle: "italic", marginTop: 2 }}>
-              Reading together, across any distance
-            </div>
-          </div>
-
-          {/* Auth mode toggle */}
-          <div style={{ display: "flex", backgroundColor: "var(--lk-fill-050, rgba(255,255,255,0.05))", border: "1px solid var(--lk-line-080, rgba(255,255,255,0.08))", borderRadius: 14, padding: 3, marginBottom: 8, animation: "onb-rise 0.55s 0.05s both" }}>
-            {(["register", "login"] as const).map(m => (
-              <button key={m} onClick={() => setAuthMode(m)} style={{
-                flex: 1, border: "none", borderRadius: 10, padding: "7px 6px",
-                fontFamily: "DM Sans, sans-serif", fontSize: 12, fontWeight: 800,
-                cursor: "pointer", transition: "all 0.18s",
-                background: authMode === m ? "linear-gradient(135deg, var(--lk-accent-hi, #f7c95d), var(--lk-accent, #C9922A))" : "transparent",
-                color: authMode === m ? NAVY : "var(--lk-ink-600, rgba(247,240,227,0.6))",
-                boxShadow: authMode === m ? "0 4px 14px var(--lk-accent-400, rgba(201,146,42,0.4))" : undefined,
-                letterSpacing: "0.02em",
-              }}>
-                {m === "register" ? "Create Account" : "Log In"}
-              </button>
-            ))}
-          </div>
-
-          <div style={{
-            backgroundColor: "var(--lk-fill-040, rgba(255,255,255,0.04))",
-            border: "1px solid var(--lk-line-100, rgba(255,255,255,0.10))",
-            borderRadius: 16,
-            padding: "12px 14px 12px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 9,
-            backdropFilter: "blur(8px)",
-            animation: "onb-rise 0.6s 0.1s both",
-          }}>
-            {authMode === "register" ? (
-              <>
-                <div>
-                  <div style={{ color: AMBER_T, fontFamily: "DM Sans, sans-serif", fontSize: 9, fontWeight: 800, letterSpacing: "0.14em", marginBottom: 6 }}>WHAT DO YOUR GRANDCHILDREN CALL YOU?</div>
-                  <input className="onb-input" value={displayName} onChange={e => setDisplayName((e.target as HTMLInputElement).value)} placeholder="Nana, Grandma, Papa, Oma…" style={polishedInput} autoFocus />
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input className="onb-input" value={firstName} onChange={e => setFirstName((e.target as HTMLInputElement).value)} placeholder="First name" style={{ ...polishedInput, flex: 1 }} />
-                  <input className="onb-input" value={lastName} onChange={e => setLastName((e.target as HTMLInputElement).value)} placeholder="Last name" style={{ ...polishedInput, flex: 1 }} />
-                </div>
-                <input className="onb-input" value={email} onChange={e => setEmail((e.target as HTMLInputElement).value)} placeholder="Email address" type="email" style={polishedInput} />
-                <div style={{ position: "relative" }}>
-                  <input
-                    className="onb-input"
-                    value={password}
-                    onChange={e => setPassword((e.target as HTMLInputElement).value)}
-                    placeholder="Password (min 8 characters)"
-                    type={showPassword ? "text" : "password"}
-                    style={{ ...polishedInput, paddingRight: 46 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(v => !v)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    style={eyeToggleStyle}
-                  >
-                    {showPassword ? "🙈" : "👁"}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <input className="onb-input" value={email} onChange={e => setEmail((e.target as HTMLInputElement).value)} placeholder="Email address" type="email" style={polishedInput} autoFocus />
-                <div style={{ position: "relative" }}>
-                  <input
-                    className="onb-input"
-                    value={password}
-                    onChange={e => setPassword((e.target as HTMLInputElement).value)}
-                    placeholder="Password"
-                    type={showPassword ? "text" : "password"}
-                    style={{ ...polishedInput, paddingRight: 46 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(v => !v)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    style={eyeToggleStyle}
-                  >
-                    {showPassword ? "🙈" : "👁"}
-                  </button>
-                </div>
-              </>
-            )}
-            {authError && (
-              <div style={{
-                color: "var(--lk-bad-t, #fca5a5)",
-                fontFamily: "DM Sans, sans-serif", fontSize: 11, textAlign: "center", lineHeight: 1.45,
-                backgroundColor: "rgba(239,68,68,0.10)",
-                border: "1px solid rgba(239,68,68,0.35)",
-                borderRadius: 10,
-                padding: "8px 10px",
-              }}>{authError}</div>
-            )}
-            <button
-              className="onb-cta"
-              data-kb-submit
-              disabled={authLoading || (authMode === "register" ? !canSubmitRegister : !canSubmitLogin)}
-              onClick={() => onNanaAuth(authMode === "login", { displayName, firstName, lastName, email, password })}
-              style={{
-                width: "100%",
-                color: NAVY,
-                border: "none",
-                borderRadius: 999,
-                padding: "11px 18px",
-                fontSize: 13,
-                fontFamily: "DM Sans, sans-serif",
-                fontWeight: 800,
-                letterSpacing: "0.02em",
-                cursor: "pointer",
-                opacity: (authLoading || (authMode === "register" ? !canSubmitRegister : !canSubmitLogin)) ? 0.4 : 1,
-                transition: "transform 160ms cubic-bezier(0.22,1,0.36,1), opacity 160ms",
-              }}
-            >
-              {authLoading ? "Please wait…" : authMode === "register" ? "Create Account →" : "Log In →"}
-            </button>
-            {/* Apple Guideline 5.1.1 + Privacy Policy v3 §11 require that
-                account creation be an active opt-in to the Terms + Privacy
-                Policy. Linked inline rather than a separate checkbox so
-                the friction is minimal (one-tap principle) while still
-                being a clear pre-account-creation disclosure. Shown only
-                on register; logging in is a returning user. */}
-            {authMode === "register" && (
-              <div style={{
-                color: "var(--lk-ink-500, rgba(247,240,227,0.5))",
-                fontFamily: "DM Sans, sans-serif",
-                fontSize: 10,
-                lineHeight: 1.55,
-                textAlign: "center",
-                marginTop: 2,
-              }}>
-                By creating an account, you agree to our{" "}
-                <a
-                  href="https://nevermiss.family/data/NeverMiss_Terms_of_Use_v2%20(1).pdf"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: AMBER_T, textDecoration: "underline" }}
-                >
-                  Terms of Use
-                </a>{" "}
-                and{" "}
-                <a
-                  href="https://nevermiss.family/data/NeverMiss_Privacy_Policy_v3.pdf"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: AMBER_T, textDecoration: "underline" }}
-                >
-                  Privacy Policy
-                </a>.
-              </div>
-            )}
-            {authLoading && (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                <div style={{
-                  width: 28, height: 28, borderRadius: '50%',
-                  border: '3px solid var(--lk-accent-250, rgba(201,146,42,0.25))',
-                  borderTopColor: AMBER,
-                  animation: 'spin 0.9s linear infinite',
-                }} />
-                <span style={{ color: 'var(--lk-ink-650, rgba(247,240,227,0.65))', fontFamily: 'DM Sans, sans-serif', fontSize: 11, textAlign: 'center', lineHeight: 1.45 }}>
-                  Creating your reading room…<br/>
-                  <span style={{ fontSize: 10, opacity: 0.7 }}>This takes a moment on first visit</span>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Trust strip + skip */}
-          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", alignItems: "center", gap: 6, animation: "onb-rise 0.65s 0.15s both" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--lk-ink-450, rgba(247,240,227,0.45))", fontFamily: "DM Sans, sans-serif", fontSize: 9, letterSpacing: "0.08em" }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>🔒 Private to your family</span>
-              <span style={{ opacity: 0.4 }}>·</span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>🇺🇸 Built for iPad</span>
-            </div>
-          </div>
-        </div>
-      );
-    }
+    // Build 52 (Rick's Build 51 review): Sign Up or Log In first, then only
+    // the form that answer needs.
+    if (step === 0) return (
+      <GrandparentSignIn
+        error={authError}
+        busy={authLoading}
+        initialName={nanaDisplayName === "Nana" ? "" : nanaDisplayName}
+        onAuth={onNanaAuth}
+        onLeave={onSwitchUser}
+      />
+    );
 
     if (step === 1) return (
       <div style={{
@@ -7300,6 +7038,7 @@ function SettingsView({
     setDeleteError(null);
     try {
       await api.account.delete();
+      forgetSignIn();
       // Server clears the session cookie in the same response; reload to
       // pick up the now-unauthenticated app state from a clean slate.
       window.location.reload();
@@ -15655,6 +15394,9 @@ export default function App() {
   };
   signOutRef.current = handleSignOut;
 
+  // Build 52: the next sign-in on this iPad starts with this email filled in.
+  useEffect(() => { if (currentUser?.role === "nana") rememberSignIn(currentUser); }, [currentUser]);
+
   // Auto-route a signed-in Nana past the splash. Rick reported a
   // collision: after a session ends, handleSwitchDevice clears her
   // deviceView to null but leaves currentUser set — she lands on the
@@ -16766,7 +16508,11 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Something went wrong. Please try again.";
       if (msg.toLowerCase().includes("already exists")) {
-        setAuthError("That email is already registered. Use the Log In tab instead.");
+        setAuthError(EMAIL_TAKEN);
+      } else if (/invalid email or password/i.test(msg)) {
+        setAuthError("That email and password don't match. Please check them and try again.");
+      } else if (err instanceof TypeError) {
+        setAuthError("Can't reach NeverMiss. Check that this iPad is online, then try again.");
       } else {
         setAuthError(msg);
       }

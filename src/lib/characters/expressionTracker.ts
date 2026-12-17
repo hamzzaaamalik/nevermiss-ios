@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, type FaceLandmarkerResult } from "@mediapipe/tasks-vision";
 import { headBoxFromLandmarks, type HeadBox } from "../face-tracking/headBox";
 import { emptyFrame, N_SHAPES, S, SHAPES, type FaceFrame, type ShapeName } from "./faceShapes";
+import { lidGaps, LidReader } from "./lidReader";
 import { TongueReader } from "./tongueReader";
 
 /**
@@ -69,7 +70,6 @@ const RANGE: Partial<Record<ShapeName, [number, number]>> = {
   cheekPuff: [0.02, 0.25],
   cheekSquintLeft: [0.02, 0.4], cheekSquintRight: [0.02, 0.4],
   noseSneerLeft: [0.02, 0.3], noseSneerRight: [0.02, 0.3],
-  eyeBlinkLeft: [0.1, 0.5], eyeBlinkRight: [0.1, 0.5],
   eyeSquintLeft: [0.04, 0.5], eyeSquintRight: [0.04, 0.5],
   eyeWideLeft: [0.02, 0.25], eyeWideRight: [0.02, 0.25],
   browDownLeft: [0.03, 0.4], browDownRight: [0.03, 0.4],
@@ -107,10 +107,14 @@ export class FaceReader {
   private restZ = NaN;
   private lastTs = 0;
   private lastRead = 0;
+  /** MediaPipe's own scores in the last reading, before any of the work here. */
+  private raw = new Float32Array(N_SHAPES);
   /** Where the head was in the last reading (camera pixels), for drawing
    *  the character over it on the live video. */
   head: HeadBox | null = null;
   private tongue = new TongueReader();
+  private lids = new LidReader();
+  private gapRest = -1;
 
   /** One reading of the face in `video`, or null when no face is in view. */
   read(lm: FaceLandmarker, video: HTMLVideoElement): FaceFrame | null {
@@ -121,13 +125,38 @@ export class FaceReader {
     this.lastTs = ts;
     let r: FaceLandmarkerResult;
     try { r = lm.detectForVideo(video, ts); } catch { return null; }
+    return this.readPicture(r, video, video.videoWidth, video.videoHeight, ts);
+  }
+
+  /** Everything read from one picture and MediaPipe's answer for it (public so tests can feed pictures). */
+  readPicture(r: FaceLandmarkerResult, src: CanvasImageSource, w: number, h: number, ts: number): FaceFrame | null {
+    const dt = this.lastRead ? Math.min(0.5, Math.max(0, (ts - this.lastRead) / 1000)) : 0;
     const f = this.fromResult(r, ts);
-    if (f) {
-      const lmk = r.faceLandmarks?.[0];
-      this.head = headBoxFromLandmarks(lmk, video.videoWidth, video.videoHeight);
-      // MediaPipe has no tongue reading: look for one in the picture.
-      f.w[S.tongueOut] = this.tongue.read(video, video.videoWidth, video.videoHeight, lmk, ts, f.w[S.jawOpen], Math.max(Math.abs(f.yaw), Math.abs(f.pitch)));
+    const lmk = r.faceLandmarks?.[0];
+    if (!f || !lmk) return f;
+    this.head = headBoxFromLandmarks(lmk, w, h);
+    const raw = (n: ShapeName) => this.raw[S[n]];
+
+    // Eyes: each one against itself when open.
+    const gaps = lidGaps(lmk, w, h);
+    if (gaps) {
+      const [l, rt] = this.lids.read(gaps, [raw("eyeBlinkLeft"), raw("eyeBlinkRight")], f.yaw, dt);
+      f.w[S.eyeBlinkLeft] = l;
+      f.w[S.eyeBlinkRight] = rt;
+      // In a wink the open eye stays bright: no squint from the pulled cheek.
+      if (l === 1 && rt < 1) f.w[S.eyeSquintRight] *= 0.3;
+      if (rt === 1 && l < 1) f.w[S.eyeSquintLeft] *= 0.3;
     }
+
+    // MediaPipe has no tongue reading: look for one in the picture, when the
+    // mouth is open (the jaw's score, or a gap between the lips that this
+    // face doesn't have at rest).
+    const d = (a: number, b: number) => Math.hypot((lmk[a].x - lmk[b].x) * w, (lmk[a].y - lmk[b].y) * h);
+    const gap = d(13, 14) / Math.max(1, d(234, 454));
+    if (this.gapRest < 0 || gap < this.gapRest) this.gapRest = gap;
+    else this.gapRest += (Math.min(gap, 0.04) - this.gapRest) * Math.min(1, dt / REST_DRIFT_S);
+    const open = Math.max(f.w[S.jawOpen], clamp((gap - this.gapRest - 0.012) * 2.4, 0, 1));
+    f.w[S.tongueOut] = this.tongue.read(src, w, h, lmk, ts, open, Math.max(Math.abs(f.yaw), Math.abs(f.pitch)));
     return f;
   }
 
@@ -137,7 +166,7 @@ export class FaceReader {
     if (!cats?.length) return null;
     const dt = this.lastRead ? Math.min(1, Math.max(0, (now - this.lastRead) / 1000)) : 0;
     this.lastRead = now;
-    const raw = new Float32Array(N_SHAPES);
+    const raw = this.raw;
     const byName = new Map<string, number>();
     for (const c of cats) byName.set(c.categoryName, c.score);
     for (let i = 0; i < N_SHAPES; i++) raw[i] = byName.get(SHAPES[FROM_MP[i]]) ?? 0;

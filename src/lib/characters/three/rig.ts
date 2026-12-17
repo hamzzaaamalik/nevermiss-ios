@@ -600,8 +600,8 @@ export class Rig {
       const smile = P ? e.smileP : e.smileN;
       const down = P ? e.browDownP : e.browDownN;
       const outer = P ? e.browOuterP : e.browOuterN;
-      // Lower lid: rises with a squint and a big smile.
-      const raise = clamp(squint * 0.5 + cheek * 0.35 + smile * 0.18, 0, 0.85);
+      // Lower lid: rises with a squint and a big smile, and in a blink, so shut lids meet near the middle of the eye.
+      const raise = clamp(Math.max(squint * 0.5 + cheek * 0.35 + smile * 0.18, blink * 0.36), 0, 0.85);
       const beta = lerp(Math.asin(eye.lower0), -0.12, raise);
       // Upper lid: rests open, opens wider, follows the eyes down, and meets the lower lid in a blink.
       let alpha = -Math.asin(eye.open) - wide * 0.45 - Math.max(0, e.gazeY) * 0.12 + Math.max(0, -e.gazeY) * 0.3
@@ -617,9 +617,9 @@ export class Rig {
       const sinkTo = clamp(eye.depth + 0.22, 0.45, 0.9);
       eye.flat.scale.z = lerp(1, sinkTo / 1.06, shut);
       for (const s of eye.shines) s.visible = shut < 0.5;
-      // A shut eye reads as a bold lash curve.
+      // A shut eye reads as a bold lash curve, clear from across the room.
       if (eye.lash) {
-        eye.lash.scale.set(1, 1 + shut * 1.6, 1 + shut * 0.5);
+        eye.lash.scale.set(1 + shut * 0.06, 1 + shut * 4.4, 1 + shut * 0.14);
         if (eye.lightLash) (eye.lash.material as THREE.MeshPhysicalMaterial).color.copy(eye.lashColor).lerp(LIGHT_LASH, shut);
       }
       eye.ball.rotation.set(-e.gazeY * 0.42, e.gazeX * 0.5, 0);

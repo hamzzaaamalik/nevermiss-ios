@@ -80,6 +80,17 @@ export function exprFromFrame(f: FaceFrame, e: Expr = emptyExpr()): Expr {
   e.browInner = w[S.browInnerUp];
   e.browOuterP = w[S.browOuterUpLeft]; e.browOuterN = w[S.browOuterUpRight];
   e.browDownP = w[S.browDownLeft]; e.browDownN = w[S.browDownRight];
+  // The face joins in when an eye shuts: its brow comes down and its cheek
+  // up; in a wink the other eye opens a little wider (Rick's Build 51 review).
+  const wink = Math.max(0, Math.abs(e.blinkP - e.blinkN) - 0.5) * 2;
+  const p = e.blinkP > e.blinkN;
+  const shutP = Math.max(0, e.blinkP - 0.5) * 2, shutN = Math.max(0, e.blinkN - 0.5) * 2;
+  e.browDownP = Math.min(1, e.browDownP + shutP * (0.2 + wink * 0.3));
+  e.browDownN = Math.min(1, e.browDownN + shutN * (0.2 + wink * 0.3));
+  if (wink > 0) {
+    if (p) { e.cheekP = Math.max(e.cheekP, wink * 0.7); e.smileP = Math.max(e.smileP, wink * 0.4); e.wideN = Math.max(e.wideN, wink * 0.35); e.browOuterN = Math.max(e.browOuterN, wink * 0.5); }
+    else { e.cheekN = Math.max(e.cheekN, wink * 0.7); e.smileN = Math.max(e.smileN, wink * 0.4); e.wideP = Math.max(e.wideP, wink * 0.35); e.browOuterP = Math.max(e.browOuterP, wink * 0.5); }
+  }
   e.tongue = w[S.tongueOut];
   e.yaw = f.yaw; e.pitch = f.pitch; e.roll = f.roll;
   e.x = f.x; e.y = f.y; e.z = f.z;

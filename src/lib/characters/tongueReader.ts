@@ -3,12 +3,17 @@
  * no tongue reading, so this looks at the picture itself.
  *
  * A tongue is the colour of lips, so colour alone can't tell them apart;
- * size can. This measures how much of the area from the upper lip down
- * toward the chin is lip-coloured. With the tongue in, that is the two
- * lips (and some teeth or dark mouth when it opens); with the tongue out
- * a big lip-coloured patch fills the middle. Each person's usual amount is
- * learned as they go (like their resting face), so a reddish chin, a beard
- * or lipstick just raises their usual amount and doesn't set it off.
+ * size and shape can. Two things are measured from the upper lip down
+ * toward the chin: how much of the area is lip-coloured, and how far it
+ * runs down the middle without a break. With the tongue in, that is the
+ * two lips, split by teeth or a dark mouth when it opens; with the tongue
+ * out one long lip-coloured strip hangs over the lower lip.
+ *
+ * The tongue shows only when the mouth is open and both of these are well
+ * above this person's usual (Rick's Build 51 review: it popped out by
+ * itself). Their usual is learned only while the mouth is closed, so
+ * talking, smiling and opening or closing the mouth never shift it, and a
+ * reddish chin, a beard or lipstick just raises it.
  *
  * Colours are compared with this person's own lips and skin in the same
  * picture, so skin tone and lighting don't matter. Only the colour's hue
@@ -21,11 +26,15 @@ type Col = [number, number, number];
 
 // MediaPipe's 478-point face.
 const NOSE_BOTTOM = 2;
-const UPPER_LIP_TOP = 0;
-const UPPER_INNER = 13;
+/** Skin a tongue never covers: cheeks beside the mouth, and under the nose. These move with a smile. */
+const SKIN = [207, 427, 214, 434, 212, 432, 205, 425, 167, 393];
+/** The upper lip, which a tongue never covers: (outer edge, inner edge) pairs. */
+const UPPER_LIP = [[0, 13], [37, 82], [267, 312], [39, 81], [269, 311]] as const;
 const CHIN = 152;
 const CORNER_R = 61;
 const CORNER_L = 291;
+const SIDE_R = 234;
+const SIDE_L = 454;
 
 const SIDE = 128;
 /** How far from skin toward lip colour a spot must be to count as lip. */
@@ -36,23 +45,36 @@ const TO = 0.9;
 const HALF_WIDE = 0.15;
 const ROWS = 10;
 const COLS = 7;
-/** Extra lip-coloured share over the person's usual where the tongue starts to show, and is fully out. */
-const ON_FROM = 0.16;
-const ON_FULL = 0.32;
-/** Seconds the extra must last before the tongue comes out (talking flashes the tongue briefly). */
-const HOLD_S = 0.12;
-/** Seconds for the usual amount to catch up with a held face. */
-const REST_DRIFT_S = 30;
-/** A tongue "out" for longer than this is more likely a change of light:
- *  the usual amount then catches up within about STUCK_DRIFT_S. */
-const STUCK_S = 4;
-const STUCK_DRIFT_S = 1.5;
+/** The strip down the middle: from here to here on the nose-to-chin line, in this many steps. */
+const RUN_FROM = 0.2;
+const RUN_TO = 1;
+const RUN_STEPS = 32;
+/** Extra lip-coloured area, and extra length of the strip, over the person's
+ *  usual: where a tongue could be, and where it is fully out. */
+const AREA_FROM = 0.07, AREA_FULL = 0.2;
+const RUN_EXTRA_FROM = 0.015, RUN_EXTRA_FULL = 0.11;
+/** Out at this much of both, in again below this much (so it doesn't flicker). */
+const OUT_AT = 0.28, IN_AT = 0.1;
+/** How open the mouth must be (0..1, see FaceReader): nothing below the first, no limit above the second. */
+const OPEN_FROM = 0.05, OPEN_FULL = 0.14;
+/** Below this the mouth is closed, so their usual can be learned: at first quickly, then slowly. */
+const CLOSED = 0.03;
+const LEARN_FIRST_S = 0.4;
+const LEARN_S = 6;
+/** Seconds it must last before the tongue comes out (talking flashes the tongue briefly). */
+const HOLD_S = 0.16;
+/** It stays out this long after the last sight of it, while the mouth is open. */
+const LINGER_S = 0.25;
+/** Out for longer than this is more likely a change of light: it goes in until the mouth closes. */
+const STUCK_S = 8;
 /** Head turned or nodded further than this (radians): the area looked at shifts, so don't read. */
 const TURN_MAX = 0.5;
 
 export interface TongueScores {
   /** Share of the area that is lip-coloured, 0..1. */
   area: number;
+  /** Longest unbroken lip-coloured strip down the middle, as a share of the nose-to-chin line. */
+  run: number;
 }
 
 export class TongueReader {
@@ -61,8 +83,13 @@ export class TongueReader {
   private value = 0;
   private upFor = 0;
   private lastT = 0;
-  /** This person's usual lip-coloured share (negative until the first reading). */
-  rest = -1;
+  private stuck = false;
+  private out = false;
+  private last = 0;
+  private linger = 0;
+  private learned = 0;
+  /** This person's usual with the mouth closed (null until it has been seen). */
+  rest: TongueScores | null = null;
 
   private context(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
     if (this.ctx) return this.ctx;
@@ -92,15 +119,18 @@ export class TongueReader {
     if (len < 10) return null;
     const across = { x: -down.y / len, y: down.x / len };
     const mw = Math.hypot(cl.x - cr.x, cl.y - cr.y);
-    const halfW = mw * 2.6 * HALF_WIDE;
+    // Sized by the face, not the mouth: an "oo" makes the mouth narrow.
+    const faceW = Math.hypot((lm[SIDE_L].x - lm[SIDE_R].x) * w, (lm[SIDE_L].y - lm[SIDE_R].y) * h);
+    const halfW = Math.max(mw, faceW * 0.36) * 2.6 * HALF_WIDE;
     const at0 = (t: number, a: number): Pt => ({ x: nose.x + down.x * t + across.x * a, y: nose.y + down.y * t + across.y * a });
 
-    // Just the mouth and chin, sharp enough to see a thin upper lip.
-    const corners = [at0(0, -mw * 1.25), at0(0, mw * 1.25), at0(1, -mw * 1.25), at0(1, mw * 1.25)];
+    // Just the mouth, chin and the cheeks beside them, sharp enough to see a thin upper lip.
+    const corners = [at0(0, -halfW), at0(0, halfW), at0(1, -halfW), at0(1, halfW), ...SKIN.map(P)];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of corners) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-    x0 = Math.max(0, x0); y0 = Math.max(0, y0);
-    x1 = Math.min(w, x1); y1 = Math.min(h, y1);
+    const edge = faceW * 0.03;
+    x0 = Math.max(0, x0 - edge); y0 = Math.max(0, y0 - edge);
+    x1 = Math.min(w, x1 + edge); y1 = Math.min(h, y1 + edge);
     const cw = x1 - x0, ch = y1 - y0;
     if (cw < 16 || ch < 16 || mw < 10) return null;
     let px: Uint8ClampedArray;
@@ -129,30 +159,20 @@ export class TongueReader {
       return [m(0), m(1), m(2)];
     };
 
-    // Skin: beside the mouth and between the nose and the upper lip.
     const skinVals: Col[] = [];
-    const upIn = P(UPPER_INNER);
-    const mouthT = ((upIn.x - nose.x) * down.x + (upIn.y - nose.y) * down.y) / (len * len);
-    for (const side of [-1, 1]) for (const out of [0.85, 1.1]) for (const t of [mouthT - 0.08, mouthT + 0.08, mouthT + 0.25]) {
-      const p = at0(t, side * mw * out);
-      const s = at(p);
-      if (s) skinVals.push(s);
-      debug?.push({ ...p, kind: "skin" });
-    }
-    const top = P(UPPER_LIP_TOP);
-    for (const a of [-0.25, 0.25]) {
-      const p = { x: (nose.x + top.x) / 2 + across.x * mw * a, y: (nose.y + top.y) / 2 + across.y * mw * a };
+    for (const i of SKIN) {
+      const p = P(i);
       const s = at(p);
       if (s) skinVals.push(s);
       debug?.push({ ...p, kind: "skin" });
     }
     const skin = median(skinVals);
     if (!skin) return null;
-    // Lips: the upper lip, which a tongue never covers. Teeth and shine
-    // (bright and colourless) and spots no redder than skin are left out.
+    // Teeth and shine (bright and colourless) and spots no redder than skin are left out.
     const lipVals: Col[] = [];
-    for (const t of [0.35, 0.5, 0.65, 0.8]) for (const a of [-0.3, -0.15, 0, 0.15, 0.3]) {
-      const p = { x: top.x + (upIn.x - top.x) * t + across.x * mw * a, y: top.y + (upIn.y - top.y) * t + across.y * mw * a };
+    for (const [o, i] of UPPER_LIP) for (const t of [0.35, 0.55, 0.75]) {
+      const a = P(o), b = P(i);
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
       const s = at(p);
       debug?.push({ ...p, kind: "lip" });
       if (s && s[0] > skin[0] + 0.01 && s[2] > skin[2] * 0.35) lipVals.push(s);
@@ -164,24 +184,37 @@ export class TongueReader {
     // Lips that look like the skin (very pale lips, odd light): no way to tell.
     if (span < 0.0003) return null;
 
+    const lipLike = (s: Col | null): boolean => {
+      if (!s || s[2] <= skin[2] * 0.4 || s[2] >= Math.min(0.97, skin[2] * 1.6)) return false;
+      const k = ((s[0] - skin[0]) * dr + (s[1] - skin[1]) * dg) / span;
+      return k > LIPLIKE && k < 2.5;
+    };
     let n = 0, hits = 0;
     for (let i = 0; i < ROWS; i++) {
       const t = FROM + ((TO - FROM) * (i + 0.5)) / ROWS;
       for (let j = 0; j < COLS; j++) {
         const a = (((j + 0.5) / COLS) * 2 - 1) * halfW;
         const p = at0(t, a);
-        const s = at(p);
         n++;
-        let hit = false;
-        if (s && s[2] > skin[2] * 0.4 && s[2] < Math.min(0.97, skin[2] * 1.6)) {
-          const k = ((s[0] - skin[0]) * dr + (s[1] - skin[1]) * dg) / span;
-          hit = k > LIPLIKE && k < 2.5;
-        }
+        const hit = lipLike(at(p));
         if (hit) hits++;
         debug?.push({ ...p, kind: hit ? "hit" : "miss" });
       }
     }
-    return { area: hits / n };
+    // The strip down the middle: two of three spots side by side must be lip-coloured; the thin line between closed lips doesn't break it.
+    let best = 0, from = -1, missed = 0;
+    const step = (RUN_TO - RUN_FROM) / RUN_STEPS;
+    for (let i = 0; i <= RUN_STEPS; i++) {
+      const t = RUN_FROM + step * i;
+      let on = 0;
+      for (const a of [-0.28, 0, 0.28]) if (lipLike(at(at0(t, a * halfW)))) on++;
+      if (on >= 2) {
+        if (from < 0) from = t;
+        missed = 0;
+        best = Math.max(best, t - from + step);
+      } else if (from >= 0 && ++missed > 1) from = -1;
+    }
+    return { area: hits / n, run: best };
   }
 
   /**
@@ -192,21 +225,40 @@ export class TongueReader {
   read(src: CanvasImageSource, w: number, h: number, lm: Pt[] | undefined, tMs: number, open = 0, turn = 0): number {
     const dt = this.lastT ? Math.min(0.3, Math.max(0, (tMs - this.lastT) / 1000)) : 0;
     this.lastT = tMs;
-    const m = lm && Math.abs(turn) < TURN_MAX ? this.measure(src, w, h, lm) : null;
+    if (open < OPEN_FROM) this.stuck = false;
+    // Nothing to look for while the mouth is closed, except their usual.
+    const closed = open < CLOSED;
+    const m = lm && Math.abs(turn) < TURN_MAX && (closed || open > OPEN_FROM) ? this.measure(src, w, h, lm) : null;
     let raw = 0;
-    if (m) {
-      // The usual share: drops at once, creeps up slowly (quickly once "out" lasts too long).
-      const drift = this.upFor > STUCK_S ? STUCK_DRIFT_S : REST_DRIFT_S;
-      if (this.rest < 0 || m.area < this.rest) this.rest = m.area;
-      else this.rest += (m.area - this.rest) * Math.min(1, dt / drift);
+    if (m && closed) {
+      if (!this.rest) this.rest = { ...m };
+      else {
+        const k = Math.min(1, dt / (this.learned < 1 ? LEARN_FIRST_S : LEARN_S));
+        this.rest.area += (m.area - this.rest.area) * k;
+        this.rest.run += (m.run - this.rest.run) * k;
+      }
+      this.learned += dt;
+    } else if (m && this.rest && !this.stuck) {
       // A wide-open mouth can show the tongue lying inside: ask for more.
-      const extra = m.area - this.rest - Math.max(0, open - 0.4) * 0.25;
-      raw = Math.max(0, Math.min(1, (extra - ON_FROM) / (ON_FULL - ON_FROM)));
+      const inside = Math.max(0, open - 0.4) * 0.18;
+      const byArea = (m.area - this.rest.area - inside - AREA_FROM) / (AREA_FULL - AREA_FROM);
+      const byRun = (m.run - this.rest.run - inside * 0.5 - RUN_EXTRA_FROM) / (RUN_EXTRA_FULL - RUN_EXTRA_FROM);
+      const byOpen = (open - OPEN_FROM) / (OPEN_FULL - OPEN_FROM);
+      raw = Math.max(0, Math.min(1, byArea, byRun, byOpen));
+    }
+    // A tongue is in or out: no half-showing tip.
+    this.out = raw > (this.out ? IN_AT : OUT_AT);
+    if (this.out) { raw = this.last = 0.5 + raw * 0.5; this.linger = LINGER_S; }
+    else {
+      // A missed reading or two with the mouth still open doesn't pull it in.
+      this.linger = closed || this.stuck ? 0 : Math.max(0, this.linger - dt);
+      raw = this.linger > 0 && this.value > 0.3 ? this.last : 0;
     }
     this.upFor = raw > 0 ? this.upFor + dt : 0;
+    if (this.upFor > STUCK_S) { this.stuck = true; raw = 0; }
     const goal = this.upFor >= HOLD_S ? raw : 0;
-    // Out fairly quickly, back in a little quicker.
-    const rate = goal > this.value ? 10 : 14;
+    // Out fairly quickly, back in quicker, and at once when the mouth shuts.
+    const rate = goal > this.value ? 12 : closed ? 40 : 16;
     this.value += (goal - this.value) * (1 - Math.exp(-rate * dt));
     return this.value < 0.02 ? 0 : this.value;
   }

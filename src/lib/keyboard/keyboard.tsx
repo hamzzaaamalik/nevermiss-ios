@@ -32,7 +32,8 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 function revealAboveKeyboard(field: HTMLElement, submit: HTMLElement | null, inset: number) {
   const parent = scrollParent(field);
   if (!parent) return;
-  const top = 12;
+  // Below anything above the scrolling part (the app's header), label included.
+  const top = Math.max(12, parent.getBoundingClientRect().top + 34);
   const bottom = window.innerHeight - inset - 12;
   const f = field.getBoundingClientRect();
   let delta = 0;
@@ -169,9 +170,11 @@ export function useKeyboardAssist(): { open: boolean } {
   return { open };
 }
 
-/** A Done button just above the keyboard that closes it. */
+/** A Done button just above the keyboard that closes it: on the right, or
+ *  on the left for a form that sits on the right ([data-kb-done="left"]). */
 export function KeyboardDoneButton({ open }: { open: boolean }) {
   if (!open) return null;
+  const left = !!document.activeElement?.closest('[data-kb-done="left"]');
   return (
     <button
       type="button"
@@ -180,7 +183,7 @@ export function KeyboardDoneButton({ open }: { open: boolean }) {
       onPointerDown={(e) => e.preventDefault()}
       onClick={() => (document.activeElement as HTMLElement | null)?.blur()}
       style={{
-        position: "fixed", right: 16, bottom: "calc(var(--nm-kb, 0px) + 12px)", zIndex: 10050,
+        position: "fixed", ...(left ? { left: 16 } : { right: 16 }), bottom: "calc(var(--nm-kb, 0px) + 12px)", zIndex: 10050,
         minHeight: 48, padding: "0 22px", borderRadius: 999,
         border: "1.5px solid var(--lk-accent-hi-800, rgba(247,201,93,0.8))",
         background: "var(--lk-n-162240, #162240)", color: "var(--lk-ink, #F7F0E3)",

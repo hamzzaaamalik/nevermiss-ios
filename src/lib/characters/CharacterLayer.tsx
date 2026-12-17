@@ -3,6 +3,7 @@ import { characterBg, characterBus, frameToLegacy, legacyCharacter, makeCharMsg,
 import { emptyFrame, mirrorFrame, type FaceFrame } from "./faceShapes";
 import { FaceReader, getExpressionTracker } from "./expressionTracker";
 import { drawCharacter } from "./drawCharacter";
+import { placeCharacter } from "./placement";
 import * as FaceTracker from "../face-tracking/FaceTracker";
 import { headOnElement, videoFit, type HeadBox } from "../face-tracking/headBox";
 import { OneEuro } from "../face-tracking/oneEuro";
@@ -29,10 +30,6 @@ const MIN_SEND_MS = 50;
 const REMOTE_STALE_MS = 2500;
 /** Keep the character where the head was for this long after losing it. */
 const HOLD_MS = 700;
-/** The character's head covers this much of the face: its height over the
- *  person's forehead-to-chin, and its width over the same. */
-const COVER_TALL = 1.34;
-const COVER_WIDE = 0.99;
 /** How much of the scene the head's canvas holds (ears, horns, manes). */
 const PLACED_FIT = 2.1;
 /** Seconds of the head's own movement to lead by, making up for the time
@@ -246,9 +243,8 @@ export function CharacterLayer({ mode, character }: { mode: "local" | "remote"; 
           const on = place(now, dt, fit);
           canvas.style.opacity = on ? "1" : "0";
           if (on && anchor && side) {
-            const k = Math.max(COVER_TALL * cur.size / (2 * anchor.ry * side), COVER_WIDE * cur.size / (2 * anchor.rx * side));
-            const left = cur.x - k * anchor.x * side, top = cur.y - k * anchor.y * side;
-            canvas.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0) scale(${k.toFixed(4)})`;
+            const at = placeCharacter(anchor, stage.character, side, cur);
+            canvas.style.transform = `translate3d(${at.left.toFixed(1)}px, ${at.top.toFixed(1)}px, 0) scale(${at.scale.toFixed(4)})`;
             stage.frame(dt);
           }
         } else {
