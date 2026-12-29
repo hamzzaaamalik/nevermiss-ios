@@ -180,7 +180,45 @@ workflows:
             exit $EXIT_CODE
           fi
 
+      - name: Launch check on the newest iOS simulator
+        script: |
+          # Build 52 crashed at launch on iOS 27 (no scene setup). Open
+          # this build on the newest iPad simulator and stop here, before
+          # TestFlight, if it doesn't stay open.
+          set -e
+          cd ios/App
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          rs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("platform") == "iOS"]
+          rs.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
+          print(rs[-1]["identifier"])')
+          DEVTYPE=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          r = [r for r in json.load(sys.stdin)["runtimes"] if r["identifier"] == sys.argv[1]][0]
+          print([d for d in r["supportedDeviceTypes"] if "iPad" in d["name"]][0]["identifier"])' "$RUNTIME")
+          echo "→ Runtime $RUNTIME, device $DEVTYPE"
+          UDID=$(xcrun simctl create nm-launch-check "$DEVTYPE" "$RUNTIME")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath /tmp/simcheck \
+            CODE_SIGNING_ALLOWED=NO build -quiet
+          xcrun simctl install "$UDID" /tmp/simcheck/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 25
+          PID=$(xcrun simctl spawn "$UDID" launchctl list | awk -v id="UIKitApplication:$BUNDLE_ID" 'index($3, id) == 1 { print $1 }' | head -1)
+          xcrun simctl io "$UDID" screenshot /tmp/simcheck/launch.png || true
+          if ! [[ "$PID" =~ ^[0-9]+$ ]]; then
+            echo "✗ The app did not stay open on $RUNTIME"
+            ls -t ~/Library/Logs/DiagnosticReports/App-*.ips 2>/dev/null | head -1 | xargs -I{} head -80 {} || true
+            exit 1
+          fi
+          echo "✓ Still running after 25 s (pid $PID) on $RUNTIME"
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl delete "$UDID" || true
+
     artifacts:
+      - /tmp/simcheck/launch.png
       - ios/App/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
       - ios/App/build/ios/xcarchive

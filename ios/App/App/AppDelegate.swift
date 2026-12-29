@@ -26,15 +26,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Back from another app (a calendar link, for one), the web view
-        // could keep the size it had in another orientation and draw the
-        // app on half the screen until the iPad was rotated (Rick's
-        // Build 36 #10). Fit it to the screen again.
-        if let bridge = window?.rootViewController as? CAPBridgeViewController, let webView = bridge.webView {
-            webView.frame = bridge.view.bounds
-            webView.setNeedsLayout()
-            webView.layoutIfNeeded()
-        }
+        // The app runs in a scene now (iOS 27), so the window lives in
+        // SceneDelegate; the "fit the web view again" fix is there.
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
