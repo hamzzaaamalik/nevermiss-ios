@@ -185,37 +185,54 @@ workflows:
           # Build 52 crashed at launch on iOS 27 (no scene setup). Open
           # this build on the newest iPad simulator and stop here, before
           # TestFlight, if it doesn't stay open.
+          # Build 54: Codemagic's newest runtime listed no iPad types, so
+          # the old one-line pick crashed. scripts/pick-simulator.py lists
+          # candidates (a ready-made simulator first, newest iOS first, iPad
+          # before iPhone); the first that works is used.
           set -e
-          cd ios/App
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
-          rs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("platform") == "iOS"]
-          rs.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
-          print(rs[-1]["identifier"])')
-          DEVTYPE=$(xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
-          r = [r for r in json.load(sys.stdin)["runtimes"] if r["identifier"] == sys.argv[1]][0]
-          print([d for d in r["supportedDeviceTypes"] if "iPad" in d["name"]][0]["identifier"])' "$RUNTIME")
-          echo "→ Runtime $RUNTIME, device $DEVTYPE"
-          UDID=$(xcrun simctl create nm-launch-check "$DEVTYPE" "$RUNTIME")
-          xcrun simctl boot "$UDID"
+          mkdir -p /tmp/simcheck
+          xcrun simctl list runtimes -j > /tmp/simcheck/runtimes.json
+          xcrun simctl list devices available -j > /tmp/simcheck/devices.json
+          xcrun simctl list devicetypes -j > /tmp/simcheck/types.json
+          UDID=""; MADE=0; RT=""; NAME=""
+          while read -r MODE ID RT NAME; do
+            if [ "$MODE" = "use" ]; then
+              UDID="$ID"; break
+            fi
+            if [ "$MODE" = "make" ] && UDID=$(xcrun simctl create nm-launch-check "$ID" "$RT" 2>/dev/null); then
+              MADE=1; break
+            fi
+            UDID=""
+          done < <(python3 scripts/pick-simulator.py /tmp/simcheck/runtimes.json /tmp/simcheck/devices.json /tmp/simcheck/types.json)
+          if [ -z "$UDID" ]; then
+            echo "⚠ No iOS simulator on this Mac, so the launch check is skipped."
+            echo "  (The real-iPad test on iOS 27 is the check for this build.)"
+            xcrun simctl list runtimes || true
+            exit 0
+          fi
+          echo "→ $NAME, $RT ($([ $MADE = 1 ] && echo new || echo ready-made))"
+          cleanup() {
+            xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+            if [ "$MADE" = 1 ]; then xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; fi
+          }
+          trap cleanup EXIT
+          xcrun simctl boot "$UDID" 2>/dev/null || true
           xcrun simctl bootstatus "$UDID" -b
+          cd ios/App
           xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
             -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath /tmp/simcheck \
             CODE_SIGNING_ALLOWED=NO build -quiet
           xcrun simctl install "$UDID" /tmp/simcheck/Build/Products/Debug-iphonesimulator/App.app
-          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" || true
           sleep 25
           PID=$(xcrun simctl spawn "$UDID" launchctl list | awk -v id="UIKitApplication:$BUNDLE_ID" 'index($3, id) == 1 { print $1 }' | head -1)
           xcrun simctl io "$UDID" screenshot /tmp/simcheck/launch.png || true
           if ! [[ "$PID" =~ ^[0-9]+$ ]]; then
-            echo "✗ The app did not stay open on $RUNTIME"
+            echo "✗ The app did not stay open on $NAME, $RT"
             ls -t ~/Library/Logs/DiagnosticReports/App-*.ips 2>/dev/null | head -1 | xargs -I{} head -80 {} || true
             exit 1
           fi
-          echo "✓ Still running after 25 s (pid $PID) on $RUNTIME"
-          xcrun simctl shutdown "$UDID" || true
-          xcrun simctl delete "$UDID" || true
+          echo "✓ Still running after 25 s (pid $PID) on $NAME, $RT"
 
     artifacts:
       - /tmp/simcheck/launch.png
