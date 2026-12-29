@@ -24,11 +24,13 @@ public class NeverMissAppReviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["asked": false])
                 return
             }
-            if #available(iOS 16.0, *) {
-                AppStore.requestReview(in: scene)
-            } else {
-                SKStoreReviewController.requestReview(in: scene)
+            // Apple's older prompt (SKStoreReviewController) is deprecated;
+            // iOS 15 iPads simply aren't asked.
+            guard #available(iOS 16.0, *) else {
+                call.resolve(["asked": false])
+                return
             }
+            AppStore.requestReview(in: scene)
             call.resolve(["asked": true])
         }
     }

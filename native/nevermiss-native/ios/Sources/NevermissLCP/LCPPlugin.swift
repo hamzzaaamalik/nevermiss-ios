@@ -44,26 +44,37 @@ public class NeverMissLCPPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Lets the grown-up pick a licence file (.lcpl) in Files, then downloads
     /// the locked book it points to. Progress comes as "lcpProgress" events.
     @objc func addLicense(_ call: CAPPluginCall) {
-        Task { @MainActor in
-            guard let host = self.bridge?.viewController else {
+        Task { @MainActor [weak self] in
+            guard let self, let host = self.bridge?.viewController else {
                 call.reject("There's no screen to show Files on.")
                 return
             }
-            let picker = NMLCPPicker { [weak self] url in
-                self?.picker = nil
-                guard let url else {
-                    call.resolve(["ok": false, "reason": "cancelled"])
-                    return
-                }
-                Task { @MainActor in
-                    let result = await NMLCPEngine.shared.addLicense(at: url) { percent in
-                        self?.notifyListeners("lcpProgress", data: ["percent": percent])
-                    }
-                    call.resolve(result)
-                }
+            self.pickLicense(from: host, for: call)
+        }
+    }
+
+    @MainActor
+    private func pickLicense(from host: UIViewController, for call: CAPPluginCall) {
+        let report = progressReporter()
+        let sheet = NMLCPPicker { [weak self] url in
+            self?.picker = nil
+            guard let url else {
+                call.resolve(["ok": false, "reason": "cancelled"])
+                return
             }
-            self.picker = picker
-            picker.present(from: host)
+            Task { @MainActor in
+                call.resolve(await NMLCPEngine.shared.addLicense(at: url, progress: report))
+            }
+        }
+        picker = sheet
+        sheet.present(from: host)
+    }
+
+    /// Readium reports download progress from its own queue; Capacitor's
+    /// events can be sent from any thread.
+    private func progressReporter() -> @Sendable (Double) -> Void {
+        return { [weak self] percent in
+            self?.notifyListeners("lcpProgress", data: ["percent": percent])
         }
     }
 

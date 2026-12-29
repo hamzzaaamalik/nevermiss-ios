@@ -83,13 +83,15 @@ final class NMLCPEngine {
 
     // MARK: Adding a licence
 
-    func addLicense(at url: URL, progress: @escaping (Double) -> Void) async -> [String: Any] {
+    /// `progress` may be called off the main thread (Readium reports the
+    /// download from its own queue), so it has to be @Sendable.
+    func addLicense(at url: URL, progress: @escaping @Sendable (Double) -> Void) async -> [String: Any] {
         defer { try? FileManager.default.removeItem(at: url) }
         guard let data = try? Data(contentsOf: url), let document = try? LicenseDocument(data: data) else {
             return NMLCPEngine.fail(["reason": "not_license"])
         }
         let id = NMLCPEngine.safeId(document.id)
-        let result = await lcpService.acquirePublication(from: .data(data), onProgress: { step in
+        let result = await lcpService.acquirePublication(from: .data(data), onProgress: { @Sendable step in
             switch step {
             case .indefinite:
                 progress(-1)
@@ -241,8 +243,11 @@ final class NMLCPEngine {
     }
 
     // MARK: Helpers
+    //
+    // Plain functions with no state, so `nonisolated`: NMLCPBook.json and the
+    // plugin call them from outside the main actor.
 
-    static func describe(_ error: LCPError) -> [String: Any] {
+    nonisolated static func describe(_ error: LCPError) -> [String: Any] {
         switch error {
         case .missingPassphrase:
             return ["reason": "passphrase"]
@@ -269,17 +274,17 @@ final class NMLCPEngine {
         }
     }
 
-    static func fail(_ extra: [String: Any]) -> [String: Any] {
+    nonisolated static func fail(_ extra: [String: Any]) -> [String: Any] {
         var out: [String: Any] = ["ok": false]
         for (key, value) in extra { out[key] = value }
         return out
     }
 
-    static func iso(_ date: Date) -> String {
+    nonisolated static func iso(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: date)
     }
 
-    static func safeId(_ raw: String) -> String {
+    nonisolated static func safeId(_ raw: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
         let kept = String(raw.filter { allowed.contains($0) }.prefix(80))
         return kept.isEmpty ? UUID().uuidString : kept
@@ -341,10 +346,10 @@ final class NMLCPPassphraseRequest: LCPAuthenticating {
 /// The Files picker for a licence file (.lcpl).
 @MainActor
 final class NMLCPPicker: NSObject, UIDocumentPickerDelegate {
-    private let done: (URL?) -> Void
+    private let done: @MainActor (URL?) -> Void
     private var finished = false
 
-    init(done: @escaping (URL?) -> Void) {
+    init(done: @escaping @MainActor (URL?) -> Void) {
         self.done = done
     }
 
