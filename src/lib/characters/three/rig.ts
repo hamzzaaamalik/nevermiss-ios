@@ -405,9 +405,12 @@ export class Rig {
     this.halfW = hw0 * clamp(1 + 0.25 * stretch + 0.14 * smile - 0.42 * e.pucker - 0.32 * e.funnel, 0.4, 1.5);
     this.cx = (m.x ?? 0) + e.mouthShift * 0.25 * hw0;
     this.cy = m.y;
+    // Each character's own resting smile gives way as a frown grows, so a
+    // frown turns the corners down on every face (Rick's Build 52 review:
+    // "the mouth smiles but doesn't frown").
     const rest = (m.smile ?? 0.2) * 0.28;
-    const cornerP = hw0 * (rest + 0.5 * e.smileP - 0.42 * e.frownP - 0.1 * e.stretchP + 0.05 * e.dimpleP - 0.08 * e.shrugLower);
-    const cornerN = hw0 * (rest + 0.5 * e.smileN - 0.42 * e.frownN - 0.1 * e.stretchN + 0.05 * e.dimpleN - 0.08 * e.shrugLower);
+    const cornerP = hw0 * (rest * (1 - e.frownP) + 0.5 * e.smileP - 0.62 * e.frownP - 0.1 * e.stretchP + 0.05 * e.dimpleP - 0.08 * e.shrugLower);
+    const cornerN = hw0 * (rest * (1 - e.frownN) + 0.5 * e.smileN - 0.62 * e.frownN - 0.1 * e.stretchN + 0.05 * e.dimpleN - 0.08 * e.shrugLower);
     this.th = hw0 * 0.07 * (1 - 0.5 * press - 0.4 * roll);
     const liftP = hw0 * (0.32 * e.upperUpP + 0.12 * e.sneerP + 0.08 * e.shrugUpper - 0.06 * e.rollUpper);
     const liftN = hw0 * (0.32 * e.upperUpN + 0.12 * e.sneerN + 0.08 * e.shrugUpper - 0.06 * e.rollUpper);

@@ -192,5 +192,8 @@ export class Stage {
     if (this.rig) { this.scene.remove(this.rig.root); this.rig.dispose(); this.rig = null; }
     this.envTex.dispose();
     this.renderer.dispose();
+    // Hand the drawing context back at once: iPads allow only a few, and a
+    // new one is made the next time a character shows.
+    try { this.renderer.forceContextLoss(); } catch { /* already lost */ }
   }
 }

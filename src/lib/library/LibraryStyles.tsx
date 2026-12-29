@@ -6,6 +6,7 @@
  * in view while scrolling, even though the Pro and the mini lay out differently.
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { RatingLine } from "../reviews/BookReviews";
 
 export interface ShelfBook {
   id: string;
@@ -151,6 +152,8 @@ function CoverCell({ book, w, h, sel, onSelect, p, gap }: { book: ShelfBook; w: 
           display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
           fontFamily: "DM Sans, sans-serif", fontSize: 14.5, fontWeight: 700, color: "var(--lk-strong, #FFFFFF)",
         }}>{book.title}</span>
+        {/* Build 53: the book's stars, once it has ratings (covers stay uncluttered). */}
+        <span style={{ display: "block", marginTop: 3 }}><RatingLine bookId={book.id} size={12} hideEmpty /></span>
         {note.text && (
           <small style={{ display: "block", marginTop: 3, fontFamily: "DM Sans, sans-serif", fontSize: 13, fontWeight: 600, color: note.done ? "var(--lk-ok-t, #86efac)" : "var(--lk-ink-720, rgba(247,240,227,0.72))" }}>
             {note.done ? "✓ " : ""}{note.text}
@@ -252,6 +255,7 @@ export function StorefrontStyle({ groups, selectedId, onSelect, progressById, fe
             <p style={{ margin: "6px 0 0", fontFamily: "DM Sans, sans-serif", fontSize: 15, fontWeight: 600, color: "var(--lk-ink-720, rgba(247,240,227,0.72))" }}>
               {featured.author}{featured.ageRange ? ` · Ages ${featured.ageRange.replace(/^ages\s*/i, "")}` : ""}
             </p>
+            <div style={{ marginTop: 6 }}><RatingLine bookId={featured.id} size={15} testId="featured-rating" /></div>
             {featured.tagline && (
               <p style={{ margin: "8px 0 0", maxWidth: 640, fontFamily: "Merriweather, Georgia, serif", fontSize: 15.5, lineHeight: 1.55, color: "var(--lk-ink, #F7F0E3)", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{featured.tagline}</p>
             )}
@@ -288,6 +292,7 @@ export function CleanListStyle({ groups, selectedId, onSelect, progressById }: S
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontFamily: "Playfair Display, Georgia, serif", fontSize: 20, fontWeight: 700, lineHeight: 1.2, color: "var(--lk-strong, #FFFFFF)" }}>{b.title}</span>
                   <span style={{ display: "block", marginTop: 2, fontFamily: "DM Sans, sans-serif", fontSize: 14, fontWeight: 600, color: "var(--lk-ink-720, rgba(247,240,227,0.72))" }}>{b.author}</span>
+                  <span style={{ display: "block", marginTop: 4 }}><RatingLine bookId={b.id} size={13} /></span>
                   {b.tagline && <span style={{ display: "block", marginTop: 5, fontFamily: "Merriweather, Georgia, serif", fontSize: 14, lineHeight: 1.45, color: "var(--lk-ink-720, rgba(247,240,227,0.72))", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{b.tagline}</span>}
                   <span style={{ display: "block", marginTop: 5, fontFamily: "DM Sans, sans-serif", fontSize: 12.5, fontWeight: 600, color: "var(--lk-ink-720, rgba(247,240,227,0.72))" }}>{meta}</span>
                 </span>

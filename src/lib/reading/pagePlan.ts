@@ -422,8 +422,12 @@ export function asPageProfile(raw: unknown): PageProfile | null {
   };
   if (!role || !mode || !text["font-family"]) return null;
   const sane = (v: number, lo: number, hi: number) => Number.isFinite(v) && v >= lo && v <= hi;
-  if (!sane(p.colWidth, 80, 4000)
-      || !sane(p.capLeftPlainPx, 20, 4000) || !sane(p.capRightPx, 20, 4000)
+  // The column and its heights may be tiny while the box is small: they
+  // must not hide this iPad's real area, or a small box could never grow
+  // back (once the box was under ~230px wide, every later report from the
+  // child's iPad was thrown away).
+  if (!sane(p.colWidth, 1, 4000)
+      || !sane(p.capLeftPlainPx, 1, 4000) || !sane(p.capRightPx, 1, 4000)
       || !sane(p.stageW, 80, 6000) || !sane(p.stageH, 80, 6000)
       || !sane(p.areaW, 80, 6000) || !sane(p.areaH, 80, 6000)) return null;
   if (!sane(p.fontPct, 40, 400) || !sane(p.parentPx, 4, 80) || !sane(p.lhFactor, 0.8, 4) || !sane(p.pagePadX, 0, 400)) return null;
@@ -492,13 +496,24 @@ export function boxFor(p: PageProfile, stage: StageSize, mode: "single" | "doubl
   };
 }
 
+/** The smallest book area that can be the shared box. Below it an iPad
+ *  is only squeezed for a moment (turning, Split View, a resize) or is a
+ *  phone: it shows the shared box scaled down instead of shrinking the
+ *  pages for both (Rick's Build 52 photos: "2 / 1102", one word a line). */
+export const MIN_STAGE: StageSize = { w: 480, h: 320 };
+
 /** The box both iPads draw the book in: the smaller book area on each
- *  side. Small wobbles (under 24px) keep the current box, so a re-plan
- *  only happens when the room really changed. */
+ *  side, leaving out areas under MIN_STAGE (if every area is that small,
+ *  the largest one). Small wobbles (under 24px) keep the current box, so
+ *  a re-plan only happens when the room really changed. */
 export function chooseStage(areas: StageSize[], current: StageSize | null): StageSize | null {
-  if (areas.length === 0) return current;
-  const w = Math.floor(Math.min(...areas.map(a => a.w)));
-  const h = Math.floor(Math.min(...areas.map(a => a.h)));
+  const usable = areas.filter(a => a.w >= MIN_STAGE.w && a.h >= MIN_STAGE.h);
+  const pool = usable.length > 0 ? usable
+    : areas.length > 0 ? [areas.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b))]
+    : [];
+  if (pool.length === 0) return current;
+  const w = Math.floor(Math.min(...pool.map(a => a.w)));
+  const h = Math.floor(Math.min(...pool.map(a => a.h)));
   if (current && current.w <= w && current.h <= h && w - current.w < 24 && h - current.h < 24) return current;
   return { w: w - (w % 2), h: h - (h % 2) };
 }

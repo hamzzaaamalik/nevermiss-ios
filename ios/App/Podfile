@@ -1,5 +1,10 @@
 require_relative '../../node_modules/@capacitor/ios/scripts/pods_helpers'
 
+# Readium (Build 53 LCP test reader) publishes some of its pods in its own
+# spec repo; everything else comes from the CocoaPods CDN as before.
+source 'https://github.com/readium/podspecs'
+source 'https://cdn.cocoapods.org/'
+
 # Capacitor 8.4 requires iOS 15.0+ at minimum. Setting lower (e.g. 14.0)
 # fails CocoaPods resolution with:
 #   "Specs satisfying the Capacitor dependency were found, but they
@@ -16,10 +21,18 @@ def capacitor_pods
   pod 'Capacitor', :path => '../../node_modules/@capacitor/ios'
   pod 'CapacitorCordova', :path => '../../node_modules/@capacitor/ios'
   pod 'EbarooniCapacitorCalendar', :path => '../../node_modules/@ebarooni/capacitor-calendar'
+  pod 'NevermissNative', :path => '../../native/nevermiss-native'
+end
+
+# EDRLab's LCP library. This is the TEST build: it opens only EDRLab's test
+# books. A certified app gets its own production podspec URL from EDRLab.
+def lcp_pods
+  pod 'R2LCPClient', :podspec => 'https://lcplibs.edrlab.org/readium/liblcp/ios/cocoapod/test/latest.podspec'
 end
 
 target 'App' do
   capacitor_pods
+  lcp_pods
   # Add your Pods here
 end
 

@@ -88,6 +88,10 @@ export class TongueReader {
   private last = 0;
   private linger = 0;
   private learned = 0;
+  /** Closed-mouth readings skipped since the last look, and their time
+   *  (Build 53: looking at every reading cost older iPads their speed). */
+  private skipped = 0;
+  private skippedDt = 0;
   /** This person's usual with the mouth closed (null until it has been seen). */
   rest: TongueScores | null = null;
 
@@ -228,16 +232,22 @@ export class TongueReader {
     if (open < OPEN_FROM) this.stuck = false;
     // Nothing to look for while the mouth is closed, except their usual.
     const closed = open < CLOSED;
-    const m = lm && Math.abs(turn) < TURN_MAX && (closed || open > OPEN_FROM) ? this.measure(src, w, h, lm) : null;
+    // With the mouth closed only every third reading is looked at (once
+    // their usual is known): learning it is slow anyway.
+    let restDt = dt;
+    if (closed && this.rest && this.learned >= 1 && ++this.skipped < 3) { this.skippedDt += dt; restDt = -1; }
+    else if (closed) { restDt = dt + this.skippedDt; this.skipped = 0; this.skippedDt = 0; }
+    const look = restDt >= 0 && (closed || open > OPEN_FROM);
+    const m = lm && Math.abs(turn) < TURN_MAX && look ? this.measure(src, w, h, lm) : null;
     let raw = 0;
     if (m && closed) {
       if (!this.rest) this.rest = { ...m };
       else {
-        const k = Math.min(1, dt / (this.learned < 1 ? LEARN_FIRST_S : LEARN_S));
+        const k = Math.min(1, restDt / (this.learned < 1 ? LEARN_FIRST_S : LEARN_S));
         this.rest.area += (m.area - this.rest.area) * k;
         this.rest.run += (m.run - this.rest.run) * k;
       }
-      this.learned += dt;
+      this.learned += restDt;
     } else if (m && this.rest && !this.stuck) {
       // A wide-open mouth can show the tongue lying inside: ask for more.
       const inside = Math.max(0, open - 0.4) * 0.18;

@@ -121,14 +121,33 @@ export interface CharMsg {
   k?: CharacterId;
   /** Build 45: the whole face, packed (see faceShapes.ts). */
   x?: string;
+  /** Build 53: where the head is in the sender's camera picture: middle x
+   *  and y, and its size, as shares of the picture's width, height and
+   *  height. The other iPad places the character with it instead of
+   *  looking for the face again (Rick's Build 52 videos: characters
+   *  dropped off faces the far iPad couldn't find). Absent: no face. */
+  h?: number[];
 }
 
-export function makeCharMsg(id: CharacterId | null, frame: FaceFrame | null): CharMsg {
+/** A head in shares of its picture ([x, y, size]; see CharMsg.h). */
+export type SharedHead = [number, number, number];
+
+export function makeCharMsg(id: CharacterId | null, frame: FaceFrame | null, head?: SharedHead | null): CharMsg {
   const ts = Date.now();
   if (!id) return { t: "chr", ts, c: null };
   const m: CharMsg = { t: "chr", ts, c: legacyCharacter(id), k: id };
   if (frame) { m.e = packExpr(frameToLegacy(frame)); m.x = packFrame(frame); }
+  if (head) m.h = head.map(v => Math.round(v * 10000) / 10000);
   return m;
+}
+
+/** The sender's head, when the message has a sensible one. */
+export function readSharedHead(m: CharMsg): SharedHead | null {
+  const h = m.h;
+  if (!Array.isArray(h) || h.length !== 3 || !h.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  const [x, y, size] = h;
+  if (x < -0.5 || x > 1.5 || y < -0.5 || y > 1.5 || !(size > 0.01 && size < 3)) return null;
+  return [x, y, size];
 }
 
 export function isCharMsg(v: unknown): v is CharMsg {
@@ -153,9 +172,13 @@ let lastTs = 0;
 
 export const characterBus = {
   /** Registered by the video layer while a call is joined. */
-  setDailySender(fn: ((m: CharMsg) => boolean) | null) { dailySend = fn; },
+  setDailySender(fn: ((m: CharMsg) => boolean) | null) { dailySend = fn; lastTs = 0; },
   send(m: CharMsg) { try { dailySend?.(m); } catch { /* not joined */ } },
   receive(m: CharMsg) {
+    // Out-of-order messages are dropped, but a clock far behind the last
+    // one heard is another iPad (or a corrected clock): start over, or that
+    // iPad's character would freeze (Rick's Build 52 videos, Dec 29).
+    if (m.ts < lastTs - 3_000) lastTs = 0;
     if (m.ts < lastTs) return;
     lastTs = m.ts;
     for (const l of listeners) l(m);

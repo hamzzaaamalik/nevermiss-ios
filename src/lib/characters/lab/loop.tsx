@@ -13,10 +13,16 @@ import { CharacterPicker } from "../CharacterPicker";
 import { characterBus, isCharMsg, readCharMsg, type CharMsg, type CharacterId } from "../characterBus";
 
 const sent: CharMsg[] = [];
+/** Test switches: drop messages until this time (a call hiccup), and send
+ *  without the head (an older app). */
+let blockUntil = 0;
+let noHead = false;
 characterBus.setDailySender((m) => {
-  const wire = JSON.parse(JSON.stringify(m)) as unknown;
-  sent.push(wire as CharMsg);
+  const wire = JSON.parse(JSON.stringify(m)) as CharMsg;
+  if (noHead) delete wire.h;
+  sent.push(wire);
   if (sent.length > 400) sent.shift();
+  if (performance.now() < blockUntil) return true;
   setTimeout(() => { if (isCharMsg(wire)) characterBus.receive(wire); }, 30);
   return true;
 });
@@ -48,6 +54,8 @@ function App() {
 createRoot(document.getElementById("root")!).render(<App />);
 (window as unknown as { loop: unknown }).loop = {
   pick: (id: CharacterId | null) => setPick(id),
+  block: (ms: number) => { blockUntil = performance.now() + ms; },
+  noHead: (on: boolean) => { noHead = on; },
   sent: () => sent.slice(),
   last: () => sent[sent.length - 1] ?? null,
   read: (m: CharMsg) => {

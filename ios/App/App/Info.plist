@@ -84,6 +84,45 @@
 	<string>NeverMiss adds the reading sessions you schedule to your calendar so you never miss one.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>NeverMiss uses your local network to establish a direct, lower-latency video connection between the two iPads when both are on the same Wi-Fi network. No data is shared with other devices.</string>
+	<!-- Build 53 LCP test reader: a grown-up picks a licence file (.lcpl)
+	     in Files. Readium's documented type for it. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.readium.lcpl</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.content</string>
+				<string>public.data</string>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>LCP License Document</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lcpl</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/vnd.readium.lcp.license.v1.0+json</string>
+			</dict>
+		</dict>
+	</array>
+	<!-- Readium LCP downloads EDRLab's certificate revocation list, which is
+	     only served over http (Readium's setup guide). Only this host. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>crl.edrlab.telesec.de</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<!-- App Store Connect Export Compliance: NeverMiss only uses iOS's
 	     built-in HTTPS / TLS via URLSession plus Daily.co's standard
 	     WebRTC DTLS-SRTP (also via iOS APIs). We don't ship our own

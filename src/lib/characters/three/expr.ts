@@ -65,6 +65,10 @@ export function exprFromFrame(f: FaceFrame, e: Expr = emptyExpr()): Expr {
   e.pucker = w[S.mouthPucker]; e.funnel = w[S.mouthFunnel];
   e.rollUpper = w[S.mouthRollUpper]; e.rollLower = w[S.mouthRollLower];
   e.shrugUpper = w[S.mouthShrugUpper]; e.shrugLower = w[S.mouthShrugLower];
+  // A pushed-up chin is half of a sad face: it counts toward the frown
+  // unless the person is smiling.
+  const chinSad = 0.5 * e.shrugLower * (1 - Math.min(1, (e.smileP + e.smileN) / 2));
+  e.frownP = Math.max(e.frownP, chinSad); e.frownN = Math.max(e.frownN, chinSad);
   e.mouthShift = w[S.mouthLeft] - w[S.mouthRight];
   e.jawShift = w[S.jawLeft] - w[S.jawRight];
   e.jawForward = w[S.jawForward];

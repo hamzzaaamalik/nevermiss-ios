@@ -73,6 +73,31 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+// ── Build 53: book reviews ──
+export interface BookRating { avg: number; count: number }
+export type ReadingMode = "read_to" | "shared" | "self";
+export type ReportReason = "privacy" | "abuse" | "spam" | "other";
+export interface ReviewOptions { ages: string[]; modes: Array<{ id: ReadingMode; label: string }>; tags: string[]; commentMax: number }
+export interface ReviewDraft { stars: number; ageTier?: string | null; readingMode?: ReadingMode | null; tags?: string[]; comment?: string }
+export interface PublicReview {
+  id: string; stars: number; ageTier: string | null; readingMode: ReadingMode | null; tags: string[];
+  /** Shown once an admin approved it. */
+  comment: string | null;
+  verified: boolean; createdAt: string; updatedAt: string; mine: boolean;
+}
+export interface MyReview {
+  id: string; stars: number; ageTier: string | null; readingMode: ReadingMode | null; tags: string[]; comment: string | null;
+  commentStatus: "none" | "pending" | "approved" | "hidden"; status: "published" | "hidden"; createdAt: string; updatedAt: string;
+}
+export interface BookReviewsData {
+  summary: { avg: number | null; count: number; tags: Array<{ tag: string; count: number }>; stars: Array<{ stars: number; count: number }> };
+  reviews: PublicReview[];
+  mine: MyReview | null;
+  canReview: boolean;
+  /** Why not: "read_first" (read it together first) or "adult_only" (a child's iPad). */
+  reason: "read_first" | "adult_only" | null;
+}
+
 export interface SafeUser {
   id: string;
   email: string;
@@ -416,12 +441,21 @@ export const api = {
   /** Public server-managed book catalog. Populated by admins via
    *  admin.nevermiss.family; the client merges these on top of the
    *  hardcoded booksLibrary (server id wins on conflict). */
+  /** Build 53: book reviews (Rick's v1.1). Grown-ups write them, after reading the book together. */
+  reviews: {
+    options: () => req<ReviewOptions>("GET", "/reviews/options"),
+    forBook: (bookId: string) => req<BookReviewsData>("GET", `/books/${encodeURIComponent(bookId)}/reviews`),
+    save: (bookId: string, body: ReviewDraft) => req<{ review: MyReview }>("PUT", `/books/${encodeURIComponent(bookId)}/review`, body),
+    remove: (bookId: string) => req<{ ok: true; deleted: boolean }>("DELETE", `/books/${encodeURIComponent(bookId)}/review`),
+    report: (reviewId: string, reason: ReportReason, note?: string) => req<{ ok: true }>("POST", `/reviews/${encodeURIComponent(reviewId)}/report`, { reason, note }),
+  },
   catalog: {
     listBooks: () => req<{ books: CatalogBook[] }>("GET", "/books").then(r => r.books),
     /** Which books families can read and when each last changed (Build 40). */
     /** `cover` (Build 43): the book's small cover picture, when the admin has made one. */
     /** `f` (Build 44): the book's Library filter choices. Older servers send none. */
-    index: () => req<{ books: Array<{ id: string; updatedAt: string; cover?: string; f?: string[] }> }>("GET", "/books/index").then(r => r.books),
+    /** `rating` (Build 53): average stars and number of published ratings. */
+    index: () => req<{ books: Array<{ id: string; updatedAt: string; cover?: string; f?: string[]; rating?: BookRating }> }>("GET", "/books/index").then(r => r.books),
     /** Build 44: the Library filters the admin made (404 on an older server). */
     filters: () => req<unknown>("GET", "/filters"),
     /** Just these books. */

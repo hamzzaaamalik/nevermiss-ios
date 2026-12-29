@@ -3,10 +3,14 @@ import { FilterOverlay } from "../../App";
 import * as FaceTracker from "./FaceTracker";
 import { parseObjectPosition } from "./headBox";
 import { findSticker, mapLegacyFilterId } from "./stickerCatalog";
+import { TileFramer } from "./tileFraming";
 import type { FacePose, Sticker } from "./types";
 
 // Detection runs about 20 times a second, or 10 when another tile is
 // looking too (FaceTracker.detectIntervalMs): the tiles share one model.
+
+/** A face missed for this long (ms) takes the sticker away. */
+const POSE_HOLD_MS = 700;
 
 interface FaceTrackedOverlayProps {
   filterId: string;
@@ -29,15 +33,12 @@ export function FaceTrackedOverlay({ filterId, mirrored = false, paused = false 
     return <FilterOverlay filter={mappedId} />;
   }
 
-  // Mount TrackedCanvas even when filterId is "none" so the SMART-CROP
-  // (Google-Meet-style face-aware object-position) keeps running. The
-  // canvas itself only draws a sticker if one is selected; the
-  // object-position update happens on every detected frame regardless.
-  // The pose-driven crop fixes the "iPhone portrait source looks zoomed
-  // in a landscape tile" issue by sliding the cover crop so the face
-  // sits at ~30% of the tile vertically.
+  // No sticker: nothing to draw and nothing to look for (Build 53: the face
+  // finder ran on every tile anyway, slowing older iPads; Rick's Dec 29
+  // review "slow on Nana's iPad").
   const isNone = !filterId || filterId === "none" || mappedId === "none";
-  return <TrackedCanvas sticker={isNone ? null : sticker ?? null} legacyFilterId={mappedId} mirrored={mirrored} paused={paused} />;
+  if (isNone || !sticker) return null;
+  return <TrackedCanvas sticker={sticker} legacyFilterId={mappedId} mirrored={mirrored} paused={paused} />;
 }
 
 /**
@@ -80,7 +81,7 @@ function TrackedCanvas({
   mirrored,
   paused,
 }: {
-  sticker: Sticker | null;
+  sticker: Sticker;
   legacyFilterId: string;
   mirrored: boolean;
   paused: boolean;
@@ -99,8 +100,16 @@ function TrackedCanvas({
     const canvas = canvasRef.current;
     if (!wrapper || !canvas) return;
 
-    const video = wrapper.parentElement?.querySelector("video") ?? null;
-    if (!video) return;
+    // The tile's video, looked up again whenever it changes (the video
+    // element can be replaced while the sticker is on: holding on to the
+    // first one froze the sticker).
+    let video: HTMLVideoElement | null = null;
+    const findVideo = (): HTMLVideoElement | null => {
+      if (video && video.isConnected) return video;
+      const next = wrapper.parentElement?.querySelector("video") ?? null;
+      if (next !== video) { video = next; if (video) { ro.disconnect(); ro.observe(video); resize(); } }
+      return video;
+    };
 
     const release = FaceTracker.claimDetector();
 
@@ -109,11 +118,14 @@ function TrackedCanvas({
     let intervalHandle: number | null = null;
     let lastDrawAt = 0;
 
-    const useRvfc =
-      "requestVideoFrameCallback" in HTMLVideoElement.prototype &&
-      typeof (video as HTMLVideoElement & {
-        requestVideoFrameCallback?: unknown;
-      }).requestVideoFrameCallback === "function";
+    /** Video frames drive the loop when the browser offers it; a timer otherwise. */
+    const useRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+    let rvfcVideo: HTMLVideoElement | null = null;
+    /** The last face, kept on screen through a missed reading or two. */
+    let lastPose: FacePose | null = null;
+    let lastPoseAt = 0;
+    const framer = new TileFramer();
+    let lastTickAt = performance.now();
 
     // Match canvas backing-store size to the displayed video element. We
     // size to the video element's CLIENT box (post layout, post object-fit)
@@ -121,7 +133,8 @@ function TrackedCanvas({
     // frame. Anchor points come from the camera frame though — we convert
     // by scaling forehead.x/y from videoWidth → clientWidth.
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      if (!video) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = video.clientWidth;
       const h = video.clientHeight;
       if (w === 0 || h === 0) return;
@@ -134,10 +147,8 @@ function TrackedCanvas({
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
     };
-    resize();
-
-    const ro = new ResizeObserver(resize);
-    ro.observe(video);
+    const ro = new ResizeObserver(() => resize());
+    findVideo();
     window.addEventListener("resize", resize);
 
     let tracker: Awaited<ReturnType<typeof FaceTracker.getInstance>> = null;
@@ -158,24 +169,15 @@ function TrackedCanvas({
       if (!cancelled) setInitFailed(true);
     });
 
-    // Note: smart-crop / auto-frame is no longer duplicated here. The
-    // FaceVideo component now runs useAutoFrame on its wrapper which
-    // drives object-position + transform: scale() across ALL face video
-    // surfaces (PiP, reading, chat, show-and-tell, silly faces, …). This
-    // component is now ONLY responsible for drawing stickers on the
-    // canvas overlay; the canvas math reads the LIVE object-position
-    // from computed style each draw, so it stays in lockstep with
-    // whatever auto-frame is currently doing.
+    // This component only draws the sticker; the canvas math reads the
+    // video's live object-fit and object-position each draw, so it stays
+    // in step with however the tile frames the picture.
 
-    const drawPose = (pose: FacePose | null) => {
+    const drawPose = (video: HTMLVideoElement, pose: FacePose | null) => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!pose) return;
-
-      // No sticker selected → nothing to draw. Auto-frame still runs
-      // independently via FaceVideo's useAutoFrame hook.
-      if (!sticker) return;
 
       // Convert camera-frame pixels → displayed-tile pixels. The video may
       // be mirrored (autoMirror) by the DailyVideo CSS transform — the
@@ -244,11 +246,15 @@ function TrackedCanvas({
           ctx.fillText(glyphs[i], x, y);
         }
       } else {
-        // mask
-        const sScale = sticker.scale ?? 1.4;
+        // mask (Build 53: a little smaller, so it sits on the face
+        // instead of covering the whole tile)
+        const sScale = sticker.scale ?? 1.2;
         const ax = tx(pose.nose.x);
         const ay = ty(pose.nose.y);
-        const fontPx = sScale * pose.faceHeight * scale;
+        // Never more than most of the tile: a face close to the camera
+        // otherwise hid the whole picture behind one emoji (Rick's Build 52
+        // review: "smiley, sunglasses ... turning the video off").
+        const fontPx = Math.min(sScale * pose.faceHeight * scale, 0.72 * Math.min(cw, ch));
         ctx.translate(ax, ay);
         ctx.rotate(pose.roll);
         ctx.font = `${fontPx}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
@@ -276,21 +282,35 @@ function TrackedCanvas({
         return;
       }
       lastDrawAt = ts;
-      if (tracker) {
-        // IMAGE mode — stateless, no timestamp needed.
+      const video = findVideo();
+      if (tracker && video && video.readyState >= 2) {
+        // IMAGE mode: stateless, no timestamp needed.
         const pose = tracker.detect(video);
-        drawPose(pose);
+        const now = performance.now();
+        if (pose) { lastPose = pose; lastPoseAt = now; }
+        // A missed reading or two keeps the sticker where it was; it goes
+        // only once the face has really gone.
+        else if (lastPose && now - lastPoseAt > POSE_HOLD_MS) lastPose = null;
+        // Frame the person alike on both iPads (moves the crop, so before drawing).
+        const head = pose ? pose.head ?? { x: pose.nose.x, y: (pose.forehead.y + pose.nose.y) / 2, size: pose.faceHeight } : null;
+        framer.update(video, head, (now - lastTickAt) / 1000, now);
+        lastTickAt = now;
+        drawPose(video, lastPose);
       }
       scheduleNext();
     };
 
     const scheduleNext = () => {
       if (cancelled) return;
-      if (useRvfc) {
+      const video = findVideo();
+      if (useRvfc && video && video.readyState >= 2) {
+        rvfcVideo = video;
         rvfcHandle = (video as HTMLVideoElement & {
           requestVideoFrameCallback: (cb: (now: number) => void) => number;
         }).requestVideoFrameCallback(now => tick(now));
       } else {
+        // No video frames yet (or no frame callback): try again shortly.
+        rvfcVideo = null;
         intervalHandle = window.setTimeout(() => tick(performance.now()), currentInterval());
       }
     };
@@ -303,18 +323,17 @@ function TrackedCanvas({
       release();
       ro.disconnect();
       window.removeEventListener("resize", resize);
-      if (rvfcHandle !== null) {
-        const cancel = (video as HTMLVideoElement & {
+      if (rvfcHandle !== null && rvfcVideo) {
+        const cancel = (rvfcVideo as HTMLVideoElement & {
           cancelVideoFrameCallback?: (h: number) => void;
         }).cancelVideoFrameCallback;
-        if (typeof cancel === "function") cancel.call(video, rvfcHandle);
+        if (typeof cancel === "function") cancel.call(rvfcVideo, rvfcHandle);
       }
       if (intervalHandle !== null) window.clearTimeout(intervalHandle);
       const ctx = canvas.getContext("2d");
       if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-      // Reset the smart-crop inline style so the next mount starts from
-      // whatever CSS provides instead of the last face's position.
-      video.style.objectPosition = "";
+      // (The tile's own framing is left alone: wiping object-position here
+      // threw away the tile's "center 35%" and dropped faces lower.)
     };
   }, [sticker]);
 

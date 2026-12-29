@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, PhoneOff, Users, X as XIcon } from "lucide-react";
 import { useVideoSession } from "../video/VideoSessionProvider";
 import { READING_THEMES, READING_THEME_LABEL, type ReadingTheme } from "../reading/themes";
+import { openProtectedBooksSheet, setLcpTestOn, useProtectedBooks } from "../lcp/protectedBooks";
+import { APP_BUILD } from "../build";
 
 const NAVY = "var(--lk-navy, #1B2B4B)";
 const AMBER = "var(--lk-accent, #C9922A)";
@@ -614,6 +616,17 @@ export function setHelpTipsOn(val: boolean) {
 
 export function HelpFeedbackPanel({ onSendFeedback, close }: { onSendFeedback?: () => void; close: () => void }) {
   const [tips, setTips] = useState(readHelpTipsOn);
+  const lcp = useProtectedBooks();
+  const [toggled, setToggled] = useState(false);
+  const taps = useRef<number[]>([]);
+  const tapAbout = () => {
+    const now = Date.now();
+    taps.current = [...taps.current.filter(t => now - t < 4000), now];
+    if (taps.current.length < 7) return;
+    taps.current = [];
+    setLcpTestOn(!lcp.on);
+    setToggled(true);
+  };
   return (
     <>
       {onSendFeedback && (
@@ -633,6 +646,24 @@ export function HelpFeedbackPanel({ onSendFeedback, close }: { onSendFeedback?: 
         onChange={(v) => { setTips(v); setHelpTipsOn(v); }}
         icon={<span style={{ fontSize: 20 }}>💡</span>}
       />
+      {lcp.on && (
+        <PanelAction
+          testId="help-protected-books"
+          label="Protected books (test)"
+          sub="Add and unlock LCP licence files on this iPad"
+          icon={<span style={{ fontSize: 20 }}>🔒</span>}
+          onClick={() => { close(); openProtectedBooksSheet(); }}
+        />
+      )}
+      {/* Build 53: 7 quick taps here switch the hidden test tools on or off. */}
+      <button
+        type="button"
+        data-testid="help-about"
+        onClick={tapAbout}
+        style={{ alignSelf: "center", minHeight: 44, padding: "8px 16px", background: "none", border: "none", color: "var(--lk-ink-500, rgba(247,240,227,0.5))", fontFamily: FONT, fontSize: 13, cursor: "default", touchAction: "manipulation", WebkitTapHighlightColor: "transparent" }}
+      >
+        NeverMiss · {APP_BUILD}{toggled ? ` · test tools ${lcp.on ? "on" : "off"}` : ""}
+      </button>
     </>
   );
 }

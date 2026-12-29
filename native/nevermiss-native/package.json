@@ -1,0 +1,12 @@
+{
+  "name": "nevermiss-native",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NeverMiss's own native iOS code (Build 53): Apple's rating prompt and the LCP test reader.",
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  },
+  "files": ["ios/", "NevermissNative.podspec"]
+}

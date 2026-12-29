@@ -17,16 +17,16 @@ export const STICKERS: Sticker[] = [
   { id: "halo",     emoji: "😇", label: "Angel",    kind: "head", yOffset: -0.55, scale: 0.95 },
 
   // ── Face-mask stickers (centered on nose, cover the whole face) ──
-  { id: "clown_face",   emoji: "🤡", label: "Clown",  kind: "mask", scale: 1.5  },
-  { id: "alien_face",   emoji: "👽", label: "Alien",  kind: "mask", scale: 1.5  },
-  { id: "robot_face",   emoji: "🤖", label: "Robot",  kind: "mask", scale: 1.5  },
-  { id: "puppy_face",   emoji: "🐶", label: "Puppy",  kind: "mask", scale: 1.55 },
-  { id: "panda_face",   emoji: "🐼", label: "Panda",  kind: "mask", scale: 1.55 },
-  { id: "pig_face",     emoji: "🐷", label: "Piggy",  kind: "mask", scale: 1.55 },
-  { id: "lion_face",    emoji: "🦁", label: "Lion",   kind: "mask", scale: 1.55 },
-  { id: "monkey_face",  emoji: "🐵", label: "Monkey", kind: "mask", scale: 1.5  },
-  { id: "cool_shades",  emoji: "😎", label: "Cool",   kind: "mask", scale: 1.5  },
-  { id: "nerd_glasses", emoji: "🤓", label: "Nerd",   kind: "mask", scale: 1.5  },
+  { id: "clown_face",   emoji: "🤡", label: "Clown",  kind: "mask", scale: 1.25 },
+  { id: "alien_face",   emoji: "👽", label: "Alien",  kind: "mask", scale: 1.25 },
+  { id: "robot_face",   emoji: "🤖", label: "Robot",  kind: "mask", scale: 1.25 },
+  { id: "puppy_face",   emoji: "🐶", label: "Puppy",  kind: "mask", scale: 1.3  },
+  { id: "panda_face",   emoji: "🐼", label: "Panda",  kind: "mask", scale: 1.3  },
+  { id: "pig_face",     emoji: "🐷", label: "Piggy",  kind: "mask", scale: 1.3  },
+  { id: "lion_face",    emoji: "🦁", label: "Lion",   kind: "mask", scale: 1.3  },
+  { id: "monkey_face",  emoji: "🐵", label: "Monkey", kind: "mask", scale: 1.25 },
+  { id: "cool_shades",  emoji: "😎", label: "Cool",   kind: "mask", scale: 1.25 },
+  { id: "nerd_glasses", emoji: "🤓", label: "Nerd",   kind: "mask", scale: 1.25 },
 
   // ── Crowns: a small arc of emoji just above the head, following it ──
   // Rick's Build 43 review: these used to sit at fixed spots along the top

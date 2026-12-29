@@ -56,7 +56,9 @@ const RANGE: Partial<Record<ShapeName, [number, number]>> = {
   jawOpen: [0.03, 0.55],
   mouthClose: [0.03, 0.3],
   mouthSmileLeft: [0.04, 0.6], mouthSmileRight: [0.04, 0.6],
-  mouthFrownLeft: [0.02, 0.3], mouthFrownRight: [0.02, 0.3],
+  // MediaPipe reads a frown weakly: a real one moves it about 0.1 above
+  // rest, so a small range (Rick's Build 52 review: "smiles but doesn't frown").
+  mouthFrownLeft: [0.01, 0.12], mouthFrownRight: [0.01, 0.12],
   mouthStretchLeft: [0.02, 0.3], mouthStretchRight: [0.02, 0.3],
   mouthDimpleLeft: [0.02, 0.3], mouthDimpleRight: [0.02, 0.3],
   mouthPressLeft: [0.03, 0.35], mouthPressRight: [0.03, 0.35],
@@ -138,9 +140,10 @@ export class FaceReader {
     const raw = (n: ShapeName) => this.raw[S[n]];
 
     // Eyes: each one against itself when open.
-    const gaps = lidGaps(lmk, w, h);
+    const eyeWidths: [number, number] = [0, 0];
+    const gaps = lidGaps(lmk, w, h, eyeWidths);
     if (gaps) {
-      const [l, rt] = this.lids.read(gaps, [raw("eyeBlinkLeft"), raw("eyeBlinkRight")], f.yaw, dt);
+      const [l, rt] = this.lids.read(gaps, [raw("eyeBlinkLeft"), raw("eyeBlinkRight")], f.yaw, dt, eyeWidths);
       f.w[S.eyeBlinkLeft] = l;
       f.w[S.eyeBlinkRight] = rt;
       // In a wink the open eye stays bright: no squint from the pulled cheek.

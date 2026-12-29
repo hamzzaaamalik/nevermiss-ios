@@ -90,6 +90,7 @@ import {
   buildPagePlan,
   chapterHeadingStyles,
   chooseStage,
+  MIN_STAGE,
   cmpPos,
   composeSpread,
   headingAt,
@@ -136,6 +137,11 @@ import * as FaceTracker from "./lib/face-tracking/FaceTracker";
 import { loadCatalog, saveCatalog } from "./lib/catalogCache";
 import { EMAIL_TAKEN, GrandparentSignIn } from "./lib/auth/GrandparentSignIn";
 import { forgetSignIn, rememberSignIn } from "./lib/auth/rememberedSignIn";
+import { BookReviewsSheet, RatingLine, dismissReviewInvite, useReviewInvite } from "./lib/reviews/BookReviews";
+import { isProtectedId, lockProtectedBooks, onOpenProtectedBooksSheet, openProtectedBooksSheet, protectedBookId, protectedRaw, protectedState, refreshProtectedBooks, unlockProblem, unlockProtectedBook, useProtectedBooks } from "./lib/lcp/protectedBooks";
+import { PassphraseSheet, ProtectedBooksSheet } from "./lib/lcp/ProtectedBooksSheet";
+import { rememberRatings } from "./lib/reviews/ratings";
+import { maybeAskForAppRating, noteCompletedVisit } from "./lib/reviews/appRating";
 
 const NAVY      = "var(--lk-navy, #1B2B4B)";
 const AMBER     = "var(--lk-accent, #C9922A)";
@@ -227,8 +233,12 @@ interface VisitEndCardData {
   childPhotoUrl: string | null;
   /** Null when no book was opened during the visit. */
   bookTitle: string | null;
+  /** Build 53: the book read this visit (for the review invitation). */
+  bookId?: string | null;
   bookEmoji: string;
   pagesRead: number;
+  /** Build 53: they reached the book's last page this visit. */
+  reachedEnd?: boolean;
   chapterLabel: string | null;
   /** ISO start of the next saved visit, when there is one. */
   nextVisitIso: string | null;
@@ -694,6 +704,9 @@ interface Book {
   purchased?: boolean;
   /** Build 44: the book's Library filter choices (from the book index). */
   filterChoices?: string[];
+  /** Build 53 LCP test: a protected book unlocked on this iPad (pages in
+   *  memory only, never cached or sent to the server). */
+  protectedBook?: boolean;
 }
 
 /** Build a Book from an array of chapters. The flat `pages` array is
@@ -790,7 +803,7 @@ function isChapterBook(book: Book): boolean {
 function isPaginatedBook(book: Book): boolean {
   const pictures = book.pages.filter(p => !!p.imageUrl).length;
   if (pictures > 0 && pictures * 2 >= book.pages.length) return false;
-  return isChapterBook(book) || !!book.fromCatalog;
+  return isChapterBook(book) || !!book.fromCatalog || !!book.protectedBook;
 }
 
 /** Where a saved place is, for lists outside the reader. A paginated
@@ -1444,6 +1457,26 @@ function mergeServerCatalog(serverBooks: unknown[]): void {
       filterChoices: catalogChoices.get(id),
     };
   }
+}
+
+/** Build 53 LCP test: puts a protected book in the Library, either its
+ *  pages (unlocked on this iPad, memory only) or a one-page note. Never in
+ *  the catalog cache, never sent to the server. */
+function placeProtectedBook(bookId: string, raw: Record<string, unknown> | null, title: string, author: string, note: string): void {
+  const src: Record<string, unknown> = raw ?? {
+    id: bookId, title, author, tagline: "A protected test book (LCP)",
+    pages: [{ rightIsTitle: true, rightTitle: title, rightTitleSub: author ? `by ${author}` : "", rightBody: note, leftBody: "" }],
+  };
+  delete booksLibrary[bookId];
+  mergeServerCatalog([{ ...src, id: bookId, published: true }]);
+  const b = booksLibrary[bookId];
+  if (!b) return;
+  b.fromCatalog = false;
+  b.protectedBook = true;
+  b.purchased = false;
+  b.emoji = "🔒";
+  b.coverThumbUrl = undefined;
+  b.filterChoices = undefined;
 }
 
 /* ─── Book content — true two-page open-book spread ─────── */
@@ -4426,6 +4459,8 @@ function LibraryView({
    *  book said "No books match" until he searched again). */
   catalogLoading?: boolean;
 }) {
+  // Build 53: the chosen book's reviews, over the Library (Nana only).
+  const [reviewsOpen, setReviewsOpen] = useState(false);
   // Ref to the bookshelf scroll container. EITHER side publishes its
   // scrollTop, and EITHER side applies the other's incoming scrollTop —
   // Rick (Jun 22 feedback): "When Nana scrolls the Library, it scrolls
@@ -5143,6 +5178,8 @@ function LibraryView({
                     {book.author}
                   </span>
                 </div>
+                {/* Build 53: average stars and number of ratings. */}
+                {!isProtectedId(book.id) && <div style={{ marginBottom: "4px" }}><RatingLine bookId={book.id} size={13} /></div>}
                 <div style={{ display: "flex", alignItems: "center", gap: "5px", marginBottom: "4px", flexWrap: "wrap" }}>
                   <span style={{
                     backgroundColor: sel ? "var(--lk-accent-220, rgba(201,146,42,0.22))" : "var(--lk-fill-080, rgba(255,255,255,0.08))",
@@ -5331,6 +5368,26 @@ function LibraryView({
         };
         return (
           <div style={{ padding: "10px 12px 12px", borderTop: "1px solid var(--lk-line-070, rgba(255,255,255,0.07))", flexShrink: 0 }}>
+            {/* Build 53 (Rick's review instructions): the chosen book's
+                stars, and its reviews one tap away. */}
+            {book && !isProtectedId(selectedBookId) && (
+              <button
+                type="button"
+                data-testid="library-reviews"
+                onClick={() => setReviewsOpen(true)}
+                style={{
+                  width: "100%", minHeight: 52, marginBottom: 8, padding: "8px 16px", borderRadius: 16, cursor: "pointer", touchAction: "manipulation",
+                  display: "flex", alignItems: "center", gap: 12, textAlign: "left",
+                  background: "var(--lk-fill-050, rgba(255,255,255,0.05))", border: "1px solid var(--lk-line-150, rgba(255,255,255,0.15))",
+                }}
+              >
+                <span style={{ flex: 1, minWidth: 0 }}><RatingLine bookId={selectedBookId} size={15} testId="library-reviews-rating" /></span>
+                <span style={{ color: AMBER_T, fontFamily: "DM Sans, sans-serif", fontSize: 16, fontWeight: 800, whiteSpace: "nowrap" }}>Reviews ›</span>
+              </button>
+            )}
+            {reviewsOpen && book && !isProtectedId(selectedBookId) && (
+              <BookReviewsSheet bookId={selectedBookId} title={book.title} onClose={() => setReviewsOpen(false)} />
+            )}
             {hasProgress && (
               <div style={{ marginBottom: "8px", backgroundColor: "var(--lk-accent-080, rgba(201,146,42,0.08))", border: "1px solid var(--lk-accent-220, rgba(201,146,42,0.22))", borderRadius: "10px", padding: "8px 10px", display: "flex", alignItems: "center", gap: "8px" }}>
                 <span style={{ fontSize: "15px" }}>🔖</span>
@@ -9190,15 +9247,32 @@ function VisitEndCard({ data, onHome, others = [], onVisitChild, autoHomeMs = 60
   const [choosing, setChoosing] = useState(false);
   const onHomeRef = useRef(onHome);
   onHomeRef.current = onHome;
+  // Build 53 (Rick's review instructions): a "Not now" invitation to review
+  // the book they read, and Apple's rating prompt now and then.
+  const invite = useReviewInvite(isProtectedId(data.bookId) ? null : (data.bookId ?? null), data.pagesRead, !!data.reachedEnd);
+  const [inviteOff, setInviteOff] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const holdRef = useRef(false);
+  holdRef.current = reviewing;
   useEffect(() => {
-    const until = Date.now() + autoHomeMs;
+    let until = Date.now() + autoHomeMs;
     const t = window.setInterval(() => {
+      // While they write a review the card waits, then gives them 30 s.
+      if (holdRef.current) until = Math.max(until, Date.now() + 30_000);
       const s = Math.max(0, Math.round((until - Date.now()) / 1000));
       setLeft(s);
       if (s <= 0) { window.clearInterval(t); onHomeRef.current(); }
     }, 1000);
     return () => window.clearInterval(t);
   }, [autoHomeMs]);
+  const inviteRef = useRef(invite);
+  inviteRef.current = invite;
+  useEffect(() => {
+    noteCompletedVisit();
+    // Never together with the book invitation, and not the moment the card opens.
+    const t = window.setTimeout(() => { if (!inviteRef.current) void maybeAskForAppRating(); }, 3500);
+    return () => window.clearTimeout(t);
+  }, []);
   const initial = (data.childName.trim()[0] ?? "★").toUpperCase();
   const next = data.nextVisitIso ? formatNextVisit(data.nextVisitIso) : "";
   return (
@@ -9258,6 +9332,24 @@ function VisitEndCard({ data, onHome, others = [], onVisitChild, autoHomeMs = 60
                 </div>
               </div>
             </div>
+          )}
+          {invite && !inviteOff && data.bookId && data.bookTitle && (
+            <div data-testid="visit-end-review" style={{ ...endCardRowStyle, flexWrap: "wrap", gap: 12 }}>
+              <span aria-hidden style={{ fontSize: 26 }}>⭐</span>
+              <div style={{ flex: "1 1 0", minWidth: 96, textAlign: "left", color: CREAM, fontSize: 18, fontWeight: 800 }}>How was it?</div>
+              <button type="button" data-testid="visit-end-review-open" onClick={() => setReviewing(true)} style={{
+                minHeight: 52, padding: "0 20px", borderRadius: 999, border: "none", cursor: "pointer", touchAction: "manipulation",
+                background: "linear-gradient(135deg, var(--lk-accent-hi, #f7c95d) 0%, var(--lk-accent, #C9922A) 60%)", color: NAVY,
+                fontFamily: "DM Sans, sans-serif", fontSize: 17, fontWeight: 800,
+              }}>Review this book</button>
+              <button type="button" data-testid="visit-end-review-later" onClick={() => { dismissReviewInvite(data.bookId!); setInviteOff(true); }} style={{
+                minHeight: 52, padding: "0 14px", borderRadius: 999, background: "none", border: "none", cursor: "pointer", touchAction: "manipulation",
+                color: "var(--lk-ink-720, rgba(247,240,227,0.72))", fontFamily: "DM Sans, sans-serif", fontSize: 16, fontWeight: 700,
+              }}>Not now</button>
+            </div>
+          )}
+          {reviewing && data.bookId && data.bookTitle && (
+            <BookReviewsSheet bookId={data.bookId} title={data.bookTitle} startWriting onClose={() => { setReviewing(false); setInviteOff(true); }} />
           )}
           <div style={endCardRowStyle}>
             <span aria-hidden style={{ fontSize: 26 }}>📅</span>
@@ -10252,9 +10344,11 @@ function SillyFacesView({
 
         {/* Scrollable filter circles — 52px for reliable iOS tap targets
             (Rick's Build 30 review #10: "buttons were slow to respond and
-            a bit small/unresponsive on first taps"). onTouchStart fires
-            in addition to onClick so the first tap doesn't wait for
-            iOS's click-delay resolution. */}
+            a bit small/unresponsive on first taps"). touch-action:
+            manipulation makes the tap immediate. (Build 53: the extra
+            onTouchStart is gone: it picked a filter when a finger only
+            meant to scroll the row, and its preventDefault couldn't work
+            in a passive listener, so every tap picked twice.) */}
         <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "2px", scrollbarWidth: "none" as const, justifyContent: "center" }}>
           {sillyFilters.map(f => {
             const sel = myFilter === f.id;
@@ -10267,13 +10361,6 @@ function SillyFacesView({
                 aria-label={isNone ? "No mask" : f.label}
                 aria-pressed={sel}
                 onClick={() => pickFilter(f.id)}
-                onTouchStart={(e) => {
-                  // Rick's Build 30 #10: instant response — no 300ms wait
-                  // for the synthesized click. preventDefault stops the
-                  // late-firing click from re-toggling.
-                  e.preventDefault();
-                  pickFilter(f.id);
-                }}
                 style={{
                   flexShrink: 0, width: 58, padding: 0, background: "none", border: "none",
                   display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
@@ -12061,6 +12148,7 @@ function DeviceFrame({
   // Child: four simple rows; Show & Tell and Silly Faces are requests
   // Nana approves.
   const inVisit = visitActive || isReadingMode || isGreeting || isIcebreaker || isChatMode || isShowAndTell || isParentCheck || isSillyFaces || isGoodbyeMode;
+  const lcpForMenu = useProtectedBooks();
   const menuEntries: MenuEntry[] = (() => {
     const es: MenuEntry[] = [];
     if (!isNana) {
@@ -12072,6 +12160,10 @@ function DeviceFrame({
       // iPad (they tap their picture and PIN; the visit carries on).
       if (onSwitchReader) es.push({ key: "switchreader", label: "Switch Reader", sublabel: "A brother or sister takes a turn", icon: <Users size={18} strokeWidth={2} aria-hidden />, onClick: onSwitchReader });
       if (onOpenFeedback) es.push({ key: "feedback", label: "Send Feedback", sublabel: "Tell us what you think", icon: <Mail size={18} strokeWidth={2} aria-hidden />, onClick: onOpenFeedback });
+      // Build 53 LCP test: the child's menu has no Help & Feedback, so a
+      // grown-up adds a protected book here, only while one is open (or
+      // the test switch is on for this iPad). Families never see it.
+      if (lcpForMenu.on || isProtectedId(selectedBookId)) es.push({ key: "lcp", label: "Protected books (test)", sublabel: "For grown-ups: add this book on this iPad", icon: <span aria-hidden style={{ fontSize: 17 }}>🔒</span>, onClick: openProtectedBooksSheet });
       return es;
     }
     const hasBook = !!selectedBookId && bookPages.length > 0;
@@ -15364,6 +15456,8 @@ export default function App() {
       try { await api.sessions.publishEvent(connectionId, "session_reset", {}); } catch {}
     }
     try { await api.auth.logout(); } catch {}
+    // Build 53 LCP test: unlocked protected books leave memory.
+    lockProtectedBooks();
     // Build 38: start the next person from the sign-in screen with no
     // trace of this family (the old version left the last screen, e.g.
     // Settings, and the family's data on show after signing out).
@@ -18232,6 +18326,7 @@ export default function App() {
       try {
         const index = await api.catalog.index();
         rememberCovers(index);
+        rememberRatings(index);
         api.catalog.filters()
           .then(r => { if (alive) setFilterDefs(parseFilterDefs(r)); })
           .catch(e => { if (alive && e instanceof ApiError && e.status === 404) setFilterDefs(null); });
@@ -18285,6 +18380,74 @@ export default function App() {
     : Object.values(booksLibrary)[0];
   const sessionStartPageRef = useRef(1);
   const [preSelectedBook, setPreSelectedBook] = useState<{ bookId: string; startPage: number; startOff?: number } | null>(null);
+
+  // ── Build 53 LCP test: protected books ──
+  // Hidden from families (Menu > Help & Feedback, 7 taps). Each iPad unlocks
+  // its own copy; the iPads share positions only. Pages stay in memory.
+  const lcp = useProtectedBooks();
+  const [lcpSheetOpen, setLcpSheetOpen] = useState(false);
+  const [lcpAsk, setLcpAsk] = useState<{ bookId: string; title: string } | null>(null);
+  const [lcpStatus, setLcpStatus] = useState<Record<string, string>>({});
+  const lcpTriedRef = useRef<{ sel: string; ids: Set<string> }>({ sel: "", ids: new Set() });
+  const lcpSigRef = useRef(new Map<string, string>());
+  useEffect(() => onOpenProtectedBooksSheet(() => setLcpSheetOpen(true)), []);
+  useEffect(() => { if (lcp.on) void refreshProtectedBooks(); }, [lcp.on]);
+  useEffect(() => {
+    // The other iPad opened a protected book: is it on this iPad too?
+    if (isProtectedId(selectedBookId) && !protectedState().books.some(b => protectedBookId(b.id) === selectedBookId)) void refreshProtectedBooks();
+  }, [selectedBookId]);
+  // Unlock the chosen protected book (the passphrase is asked once per iPad).
+  useEffect(() => {
+    const id = selectedBookId;
+    const tried = lcpTriedRef.current;
+    if (tried.sel !== id) { tried.sel = id; tried.ids.clear(); setLcpStatus({}); }
+    if (!isProtectedId(id) || lcp.ready[id] || tried.ids.has(id)) return;
+    const info = lcp.books.find(b => protectedBookId(b.id) === id);
+    if (!info) return;
+    const kid = deviceView === "perry";
+    // Nana's iPad: protected books only while the test switch is on. The
+    // child's iPad follows the book Nana opened.
+    if (!kid && !lcp.on) return;
+    tried.ids.add(id);
+    setLcpStatus(st => ({ ...st, [id]: "unlocking" }));
+    void unlockProtectedBook(id).then(r => {
+      if (r.ok) { setLcpStatus(st => { const n = { ...st }; delete n[id]; return n; }); return; }
+      if (r.reason === "passphrase" && !kid) setLcpAsk({ bookId: id, title: info.title });
+      setLcpStatus(st => ({
+        ...st,
+        [id]: r.reason === "passphrase"
+          ? (kid ? "A grown-up needs to unlock this book on this iPad once: Menu, Protected books (test)." : "This book needs its passphrase.")
+          : unlockProblem(r),
+      }));
+    });
+  }, [selectedBookId, lcp.books, lcp.ready, lcp.on, deviceView]);
+  // Keep the Library's protected books in step with this iPad's.
+  useEffect(() => {
+    const listed = new Map(lcp.books.map(b => [protectedBookId(b.id), b] as const));
+    const wanted = new Set<string>(lcp.on ? [...listed.keys()] : []);
+    // The open book stays (the other iPad may have opened it).
+    if (isProtectedId(selectedBookId)) wanted.add(selectedBookId);
+    const where = deviceView === "perry" ? "Menu, Protected books (test)" : "Menu, Help & Feedback, Protected books (test)";
+    let changed = false;
+    for (const [id, b] of Object.entries(booksLibrary)) {
+      if (b.protectedBook && !wanted.has(id)) { delete booksLibrary[id]; lcpSigRef.current.delete(id); changed = true; }
+    }
+    for (const id of wanted) {
+      const info = listed.get(id);
+      const raw = protectedRaw(id);
+      const st = lcpStatus[id];
+      const note = raw ? "" : st === "unlocking" ? "Unlocking this protected book…" : st
+        ?? (info ? `Locked on this iPad. A grown-up can unlock it: ${where}.`
+          : lcp.library ? `This protected book isn't on this iPad yet. A grown-up can add its licence file: ${where}.`
+          : "Checking this iPad for the protected book…");
+      const sig = raw ? "ready" : `${info?.title ?? ""}|${info?.author ?? ""}|${note}`;
+      if (booksLibrary[id] && lcpSigRef.current.get(id) === sig) continue;
+      lcpSigRef.current.set(id, sig);
+      placeProtectedBook(id, raw ?? null, info?.title ?? "Protected book", info?.author ?? "", note);
+      changed = true;
+    }
+    if (changed) setCatalogVersion(v => v + 1);
+  }, [lcp.on, lcp.books, lcp.ready, lcp.library, selectedBookId, lcpStatus, deviceView]);
 
   // Library scroll sync — bidirectional, with per-client origin ID for
   // robust echo detection. Rick's Build 27 asked for scroll to travel
@@ -18377,12 +18540,20 @@ export default function App() {
     if (serverToLocal(sel.ts) < lastLocalSelectionAtRef.current - 150) return;
     selectionServerTsRef.current = sel.ts;
     if (sel.cleared) { setWordSelection(null); return; }
-    if (typeof sel.word !== "string" || !sel.word) return;
     if (typeof sel.bookId === "string" && sel.bookId && sel.bookId !== selectedBookIdRef.current) return;
+    let word = typeof sel.word === "string" ? sel.word : "";
+    let sentence = typeof sel.sentence === "string" ? sel.sentence : "";
+    // Build 53 LCP: a protected book's word travels as its position only;
+    // this iPad reads the word from its own unlocked copy.
+    if (!word && typeof sel.wid === "string" && isProtectedId(selectedBookIdRef.current)) {
+      const r = resolveWid(booksLibrary[selectedBookIdRef.current]?.pages ?? [], sel.wid);
+      if (r) { word = r.word; sentence = r.sentence; }
+    }
+    if (!word) return;
     setWordSelection({
       wid: typeof sel.wid === "string" ? sel.wid : "",
-      word: sel.word,
-      sentence: typeof sel.sentence === "string" ? sel.sentence : "",
+      word,
+      sentence,
       by: sel.by === "perry" ? "perry" : "nana",
       ts: sel.ts,
     });
@@ -18396,7 +18567,10 @@ export default function App() {
     }
     setWordSelection({ ...sel, by, ts: Date.now() });
     if (connectionId) {
-      api.sessions.publishEvent(connectionId, "word_select", { ...sel, by, bookId: selectedBookIdRef.current }).catch(() => {});
+      const bookId = selectedBookIdRef.current;
+      // Protected (LCP) books: the word's position only, never its text.
+      const shared = isProtectedId(bookId) ? { wid: sel.wid, word: "", sentence: "" } : sel;
+      api.sessions.publishEvent(connectionId, "word_select", { ...shared, by, bookId }).catch(() => {});
     }
   }, [connectionId]);
   // iOS keeps Web Audio suspended until a gesture; re-arm on every tap so
@@ -18680,7 +18854,14 @@ export default function App() {
     setSelPhonicsCard(null);
     setSelDefinition({ word, status: "loading" });
     try {
-      const d = await api.phonics.define({ word, sentence, bookTitle: currentBook?.title });
+      // Protected (LCP) books: the dictionary's meaning of the word alone;
+      // the book's sentence never goes to the server or the AI.
+      const d = isProtectedId(selectedBookIdRef.current)
+        ? await fetchDict(word).then(r => {
+            if (!r) throw new Error("offline");
+            return { definition: r.definition, partOfSpeech: null as string | null, respelling: undefined as string | undefined };
+          })
+        : await api.phonics.define({ word, sentence, bookTitle: currentBook?.title });
       setSelDefinition(cur => (cur && cur.word === word ? { word, status: "done", definition: d.definition, partOfSpeech: d.partOfSpeech, respelling: d.respelling } : cur));
       // The other iPad shows the same meaning (older apps ignore it).
       if (connectionId && d.definition) {
@@ -18689,7 +18870,7 @@ export default function App() {
     } catch {
       setSelDefinition(cur => (cur && cur.word === word ? { word, status: "err" } : cur));
     }
-  }, [currentBook?.title, connectionId]);
+  }, [currentBook?.title, connectionId, fetchDict]);
 
   const handleSelectionPhonics = useCallback(async (word: string) => {
     setSelDefinition(null);
@@ -18766,7 +18947,8 @@ export default function App() {
     try {
       const res = await api.learnedWords.save(connectionId, {
         word,
-        sentence,
+        // Protected (LCP) books: the word only, not the book's sentence.
+        ...(isProtectedId(selectedBookId) ? {} : { sentence }),
         bookId: selectedBookId || undefined,
         page: nanaPageRef.current,
         childId: activeChildId || undefined,
@@ -18949,14 +19131,18 @@ export default function App() {
   // a book keeps one page count per text size and layout from visit to
   // visit, even before the child's iPad reports in (Rick's Build 36 #1).
   const [planStage, setPlanStage] = useState<StageSize | null>(null);
-  // "2": the book got taller (Build 40), so every family picks its shared
-  // page size afresh once instead of keeping the old, shorter one.
-  const stageKey = connectionId ? `nm_stage2:${connectionId}` : null;
+  const planStageRef = useRef<StageSize | null>(null);
+  planStageRef.current = planStage;
+  // "3": Build 53. A child's iPad squeezed for a moment used to shrink the
+  // box to a sliver that then stuck, also in this memory (Rick's Build 52
+  // photos, "2 / 1102"), so every family picks its shared size afresh once.
+  const stageKey = connectionId ? `nm_stage3:${connectionId}` : null;
+  const bigEnough = (a: StageSize | null | undefined): a is StageSize => !!a && a.w >= MIN_STAGE.w && a.h >= MIN_STAGE.h;
   useEffect(() => {
     if (!isPagePlanner || !stageKey) return;
     try {
       const v = JSON.parse(localStorage.getItem(stageKey) ?? "null") as { stage?: StageSize } | null;
-      if (v?.stage && v.stage.w > 80 && v.stage.h > 80) setPlanStage(cur => cur ?? v.stage!);
+      if (bigEnough(v?.stage)) setPlanStage(cur => cur ?? v!.stage!);
     } catch {}
   }, [isPagePlanner, stageKey]);
   useEffect(() => {
@@ -18971,14 +19157,22 @@ export default function App() {
       try { c = (JSON.parse(localStorage.getItem(stageKey) ?? "null") as { child?: StageSize } | null)?.child ?? null; } catch {}
     }
     if (c) areas.push(c);
-    setPlanStage(cur => {
-      const next = chooseStage(areas, cur);
-      const same = next && cur && next.w === cur.w && next.h === cur.h;
-      if (next && stageKey) {
-        try { localStorage.setItem(stageKey, JSON.stringify({ stage: next, ...(c ? { child: c } : {}) })); } catch {}
+    const cur = planStageRef.current;
+    const next = chooseStage(areas, cur);
+    if (!next || (cur && next.w === cur.w && next.h === cur.h)) return;
+    const apply = () => {
+      setPlanStage(next);
+      if (stageKey) {
+        // Only a real child area is remembered for the next visit.
+        try { localStorage.setItem(stageKey, JSON.stringify({ stage: next, ...(bigEnough(c) ? { child: c } : {}) })); } catch {}
       }
-      return same ? cur : next;
-    });
+    };
+    // The first box is used at once; a change waits until the room has
+    // been steady for a moment, so turning or resizing an iPad re-plans
+    // the book once, for where it ends up.
+    if (!cur) { apply(); return; }
+    const t = window.setTimeout(apply, 900);
+    return () => window.clearTimeout(t);
   }, [isPagePlanner, localProfiles, remoteProfiles, stageKey]);
 
   // Nana's own measured box plans for both iPads: at the shared stage the
@@ -20610,8 +20804,10 @@ export default function App() {
       childName: childLabel,
       childPhotoUrl: activeChild?.photoUrl ?? null,
       bookTitle: readThisVisitRef.current ? currentBook.title : null,
+      bookId: readThisVisitRef.current ? selectedBookId : null,
       bookEmoji: currentBook.emoji,
       pagesRead: readThisVisitRef.current ? pagesRead : 0,
+      reachedEnd: readThisVisitRef.current && pagesRead > 0 && nanaReadingPos.atEnd,
       chapterLabel: readThisVisitRef.current ? nanaReadingPos.chapterLabel : null,
       nextVisitIso: accepted,
       reason,
@@ -21459,6 +21655,21 @@ export default function App() {
       )}
       {/* Build 44: hidden frame meter (five taps on the NeverMiss name). */}
       <FpsMeter />
+      {/* Build 53 LCP test: protected books on this iPad (hidden switch). */}
+      {lcpSheetOpen && (
+        <ProtectedBooksSheet
+          onClose={() => setLcpSheetOpen(false)}
+          onUnlocked={(id) => setLcpStatus(st => { const n = { ...st }; delete n[id]; return n; })}
+        />
+      )}
+      {lcpAsk && !lcpSheetOpen && (
+        <PassphraseSheet
+          bookId={lcpAsk.bookId}
+          title={lcpAsk.title}
+          onClose={() => setLcpAsk(null)}
+          onUnlocked={() => { const id = lcpAsk.bookId; setLcpAsk(null); setLcpStatus(st => { const n = { ...st }; delete n[id]; return n; }); }}
+        />
+      )}
       {/* Build 44: the Book Store, over the Library on Nana's iPad. */}
       {storeOpen && deviceView !== "perry" && (
         <BookStore

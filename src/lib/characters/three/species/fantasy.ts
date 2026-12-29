@@ -256,7 +256,13 @@ function beak(o: { y: number; color: number; width: number; length: number; heig
       base.position.copy(basePos).add(off);
       // The lower beak also drops a little, so a wide open beak shows its inside.
       hinge.position.set(hingeAt.x, hingeAt.y - open * w * 0.35, hingeAt.z + open * w * 0.1).add(off);
-      upper.rotation.x = -open * 0.16;
+      // A frown droops the whole beak (Rick's Build 52 review: no frown).
+      const sad = clamp((e.frownP + e.frownN) / 2 - Math.max(0, (e.smileP + e.smileN) / 2) * 0.5, 0, 1);
+      upper.rotation.x = -open * 0.16 + sad * 0.18;
+      base.rotation.x = 0.12 + sad * 0.38;
+      hinge.rotation.x += sad * 0.38;
+      base.position.y -= sad * w * 0.22;
+      hinge.position.y -= sad * w * 0.22;
       inside.visible = open > 0.04;
       tongue.visible = open > 0.2;
       const smile = (e.smileP + e.smileN) / 2 - (e.frownP + e.frownN) / 2;
@@ -265,6 +271,7 @@ function beak(o: { y: number; color: number; width: number; length: number; heig
       hinge.scale.set(sx, 1, 1 + e.pucker * 0.18);
       // A smile tips the beak's corners up a little.
       base.rotation.z = ((e.smileP - e.smileN) - (e.frownP - e.frownN)) * 0.05;
+      hinge.rotation.z = base.rotation.z;
     });
   };
 }
