@@ -1,1 +1,5 @@
 CAPACITOR_DEBUG = true
+
+// CocoaPods could not set its own base config for Debug (this file is the
+// base), so include its settings here. Optional: absent before pod install.
+#include? "App/Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"
